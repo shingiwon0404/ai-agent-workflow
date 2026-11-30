@@ -13,6 +13,119 @@ test('adds, persists and removes a task', async ({ page }) => {
   await expect(page.getByText('아직 적어둔 일이 없어요.')).toBeVisible();
 });
 
+test('backs up corrupt data before saving a recovered list', async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(() => localStorage.setItem('small-steps.tasks.v1', '{oops'));
+  await page.reload();
+  await expect(page.getByRole('status')).toContainText('손상');
+  await expect(page.locator('#task-count')).toHaveText('0개');
+  await page.getByLabel('새 할 일').fill('복구 후 작업');
+  await page.getByRole('button', { name: /추가/ }).click();
+  await expect(page.getByRole('status')).toContainText('백업했어요');
+  const stored = await page.evaluate(() => ({
+    original: localStorage.getItem('small-steps.tasks.v1'),
+    backups: Object.keys(localStorage).filter(k => k.startsWith('small-steps.tasks.v1.recovery.')).map(k => localStorage.getItem(k)),
+  }));
+  expect(stored.backups).toEqual(['{oops']);
+  expect(JSON.parse(stored.original)[0].title).toBe('복구 후 작업');
+  await page.reload();
+  await expect(page.getByRole('checkbox', { name: '복구 후 작업' })).toBeVisible();
+});
+
+test('preserves corrupt original when backup fails and retries backup before saving', async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(() => localStorage.setItem('small-steps.tasks.v1', '{oops'));
+  await page.reload();
+  await page.evaluate(() => {
+    window.originalSetItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.includes('.recovery.')) throw new Error('quota');
+      window.originalSetItem.call(this, key, value);
+    };
+  });
+  await page.getByLabel('새 할 일').fill('메모리 작업');
+  await page.getByRole('button', { name: /추가/ }).click();
+  await expect(page.getByRole('status')).toContainText('원본은 유지');
+  await expect(page.getByRole('checkbox', { name: '메모리 작업' })).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem('small-steps.tasks.v1'))).toBe('{oops');
+  await page.evaluate(() => { Storage.prototype.setItem = window.originalSetItem; });
+  await page.getByRole('checkbox', { name: '메모리 작업' }).check();
+  await expect(page.getByRole('status')).toContainText('백업했어요');
+  expect(await page.evaluate(() => Object.keys(localStorage).filter(k => k.includes('.recovery.')).map(k => localStorage.getItem(k)))).toEqual(['{oops']);
+  await page.reload();
+  await expect(page.getByRole('checkbox', { name: '메모리 작업' })).toBeChecked();
+});
+
+test('partially recovers duplicate and invalid items without losing the original backup', async ({ page }) => {
+  await page.goto('/');
+  const raw = JSON.stringify([{ id: 'a', title: '유효 항목' }, { id: 'a', title: '중복 항목' }, { id: 'b', title: '' }]);
+  await page.evaluate(value => localStorage.setItem('small-steps.tasks.v1', value), raw);
+  await page.reload();
+  await expect(page.locator('#task-count')).toHaveText('1개');
+  await expect(page.getByRole('status')).toContainText('손상');
+  await page.getByRole('checkbox', { name: '유효 항목' }).check();
+  const backups = await page.evaluate(() => Object.keys(localStorage).filter(k => k.includes('.recovery.')).map(k => localStorage.getItem(k)));
+  expect(backups).toEqual([raw]);
+});
+
+test('does not overwrite unreadable stored data and keeps the read warning visible', async ({ page }) => {
+  await page.goto('/');
+  const raw = JSON.stringify([{ id: 'a', title: '기존 항목' }]);
+  await page.evaluate(value => localStorage.setItem('small-steps.tasks.v1', value), raw);
+  await page.addInitScript(() => {
+    window.originalGetItem = Storage.prototype.getItem;
+    Storage.prototype.getItem = function () { throw new Error('blocked'); };
+  });
+  await page.reload();
+  await expect(page.getByRole('status')).toContainText('저장 공간을 사용할 수 없어');
+  await page.getByLabel('새 할 일').fill('메모리에서만 작업');
+  await page.getByRole('button', { name: /추가/ }).click();
+  await expect(page.getByRole('status')).toContainText('저장 공간을 사용할 수 없어');
+  expect(await page.evaluate(() => window.originalGetItem.call(localStorage, 'small-steps.tasks.v1'))).toBe(raw);
+});
+
+test('warns on failed writes while keeping memory tasks usable', async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(() => { Storage.prototype.setItem = function () { throw new Error('quota'); }; });
+  await page.getByLabel('새 할 일').fill('저장 실패 작업');
+  await page.getByRole('button', { name: /추가/ }).click();
+  await expect(page.getByRole('status')).toContainText('저장하지 못');
+  await expect(page.getByRole('checkbox', { name: '저장 실패 작업' })).toBeVisible();
+  await page.getByRole('checkbox', { name: '저장 실패 작업' }).check();
+  await expect(page.getByRole('status')).toContainText('저장하지 못');
+});
+
+test('keeps the backup and original when the recovered list write fails', async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(() => localStorage.setItem('small-steps.tasks.v1', '{oops'));
+  await page.reload();
+  await page.evaluate(() => {
+    window.originalSetItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'small-steps.tasks.v1') throw new Error('quota');
+      window.originalSetItem.call(this, key, value);
+    };
+  });
+  await page.getByLabel('새 할 일').fill('복구 저장 재시도');
+  await page.getByRole('button', { name: /추가/ }).click();
+  await expect(page.getByRole('status')).toContainText('저장하지 못');
+  expect(await page.evaluate(() => localStorage.getItem('small-steps.tasks.v1'))).toBe('{oops');
+  await page.evaluate(() => { Storage.prototype.setItem = window.originalSetItem; });
+  await page.getByRole('checkbox', { name: '복구 저장 재시도' }).check();
+  expect(await page.evaluate(() => Object.keys(localStorage).filter(k => k.includes('.recovery.')).length)).toBe(1);
+  await page.reload();
+  await expect(page.getByRole('checkbox', { name: '복구 저장 재시도' })).toBeChecked();
+});
+
+test('accepts 100 characters and keeps a 375px mobile screen within its width', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto('/');
+  await page.getByLabel('새 할 일').fill('x'.repeat(100));
+  await page.getByRole('button', { name: /추가/ }).click();
+  await expect(page.locator('#task-count')).toHaveText('1개');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
 test('rejects a blank task and displays user text as text', async ({ page }) => {
   await page.goto('/');
   await page.getByLabel('새 할 일').fill('   ');
