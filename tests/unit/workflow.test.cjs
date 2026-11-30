@@ -26,11 +26,28 @@ test('both workflow files parse and all inline GitHub scripts compile', () => {
   for (const configuration of [workflow, ci]) for (const job of Object.values(configuration.jobs)) for (const step of job.steps) {
     if (step.with?.script) expect(() => new AsyncFunction('require', 'github', 'context', 'core', step.with.script)).not.toThrow();
   }
-  const steps = workflow.jobs.implement.steps;
+  const steps = workflow.jobs.design.steps;
   const design = steps.findIndex(s => s.with?.['prompt-file']?.includes('design-prompt'));
   const commit = steps.findIndex(s => s.id === 'design');
-  const implementation = steps.findIndex(s => s.with?.['prompt-file']?.includes('issue-prompt'));
-  expect(design).toBeLessThan(commit); expect(commit).toBeLessThan(implementation);
+  expect(design).toBeLessThan(commit);
+  expect(workflow.jobs.implement.needs).toBe('design');
+  expect(workflow.jobs.implement.steps.some(s => s.with?.['prompt-file']?.includes('issue-design/issue-prompt.txt'))).toBe(true);
+});
+
+test('irreversible drop-sudo permits only one Codex invocation in each fresh job', () => {
+  for (const job of Object.values(workflow.jobs)) {
+    const calls = job.steps.filter(step => step.uses?.startsWith('openai/codex-action@'));
+    expect(calls.length).toBeLessThanOrEqual(1);
+    for (const call of calls) {
+      expect(call.with['permission-profile']).toBe(':workspace');
+      expect(call.with['safety-strategy']).not.toBe('unsafe');
+    }
+  }
+  expect(workflow.jobs.design.outputs.sha).toBe('${{ steps.design.outputs.sha }}');
+  const upload = workflow.jobs.design.steps.find(s => s.name === 'Upload the verified design');
+  const download = workflow.jobs.implement.steps.find(s => s.name === 'Download the verified design');
+  expect(download.with.name).toBe(upload.with.name);
+  expect(workflow.jobs.implement.steps.find(s => s.name?.startsWith('Verify design bundle')).run).toContain('test "$(git rev-parse HEAD)" = "$DESIGN_SHA"');
 });
 
 test('the real branch guard script emits allowed=false for a cancelled issue', async () => {

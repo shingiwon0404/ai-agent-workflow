@@ -16,15 +16,15 @@ permissions:
   issues: write
   pull-requests: read
 jobs:
-  implement:
-    name: Implement issue
+  design:
+    name: Design issue
     runs-on: ubuntu-latest
     timeout-minutes: 45
     outputs:
       issue: ${{ steps.prepare.outputs.issue }}
       branch: ${{ steps.prepare.outputs.branch }}
-      ready: ${{ steps.bundle.outputs.ready }}
-      sha: ${{ steps.bundle.outputs.sha }}
+      ready: ${{ steps.design_bundle.outputs.ready }}
+      sha: ${{ steps.design.outputs.sha }}
       fingerprint: ${{ steps.prepare.outputs.fingerprint }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -89,20 +89,110 @@ jobs:
           git add docs/
           git commit -m "Design issue #$ISSUE_NUMBER before implementation"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - name: Implement the committed design
+      - name: Package the verified design and implementation prompt
+        id: design_bundle
         if: steps.prepare.outputs.ready == 'true'
+        env:
+          BRANCH: ${{ steps.prepare.outputs.branch }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/issue-design"
+          git bundle create "$RUNNER_TEMP/issue-design/design.bundle" "refs/heads/$BRANCH"
+          cp "$RUNNER_TEMP/issue-prompt.txt" "$RUNNER_TEMP/issue-design/issue-prompt.txt"
+          echo 'ready=true' >> "$GITHUB_OUTPUT"
+      - name: Upload the verified design
+        if: steps.design_bundle.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: issue-design-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/issue-design/
+          if-no-files-found: error
+          retention-days: 1
+      - name: Report design failure
+        if: failure() && steps.prepare.outputs.issue != ''
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1
+        env:
+          ISSUE_NUMBER: ${{ steps.prepare.outputs.issue }}
+        with:
+          script: |
+            const issue_number = Number(process.env.ISSUE_NUMBER);
+            const url = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const marker = '<!-- ai-agent-workflow-status -->';
+            const body = `${marker}\nDesign failed before implementation. Check the [run logs](${url}) and retry after correcting the cause.`;
+            const comments = await github.paginate(github.rest.issues.listComments, { ...context.repo, issue_number, per_page: 100 });
+            const prior = comments.find(c => c.user?.login === 'github-actions[bot]' && c.body?.includes(marker));
+            if (prior) await github.rest.issues.updateComment({ ...context.repo, comment_id: prior.id, body });
+            else await github.rest.issues.createComment({ ...context.repo, issue_number, body });
+
+  implement:
+    name: Implement issue
+    needs: design
+    if: needs.design.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      issue: ${{ needs.design.outputs.issue }}
+      branch: ${{ needs.design.outputs.branch }}
+      ready: ${{ steps.bundle.outputs.ready }}
+      sha: ${{ steps.bundle.outputs.sha }}
+      fingerprint: ${{ needs.design.outputs.fingerprint }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Recheck the issue before implementation
+        id: current
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1
+        env:
+          ISSUE_NUMBER: ${{ needs.design.outputs.issue }}
+          EXPECTED_FINGERPRINT: ${{ needs.design.outputs.fingerprint }}
+        with:
+          script: |
+            const number = Number(process.env.ISSUE_NUMBER);
+            const check = await require('./automation/issue-state.cjs').currentIssue({ github, context, number, expected: process.env.EXPECTED_FINGERPRINT });
+            core.setOutput('allowed', String(check.allowed));
+            if (!check.allowed) await require('./automation/comments.cjs').status(github, context, number, check.reason);
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: steps.current.outputs.allowed == 'true'
+        with:
+          node-version: '24'
+      - name: Download the verified design
+        if: steps.current.outputs.allowed == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: issue-design-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/issue-design
+      - name: Verify design bundle and restore the design commit
+        if: steps.current.outputs.allowed == 'true'
+        env:
+          BRANCH: ${{ needs.design.outputs.branch }}
+          DESIGN_SHA: ${{ needs.design.outputs.sha }}
+        run: |
+          set -euo pipefail
+          cp automation/design-policy.cjs "$RUNNER_TEMP/design-policy.cjs"
+          bundle="$RUNNER_TEMP/issue-design/design.bundle"
+          git bundle verify "$bundle"
+          git fetch "$bundle" "refs/heads/$BRANCH:refs/heads/$BRANCH"
+          git checkout "$BRANCH"
+          test "$(git rev-parse HEAD)" = "$DESIGN_SHA"
+          git config user.name 'ai-agent-workflow[bot]'
+          git config user.email 'ai-agent-workflow[bot]@users.noreply.github.com'
+      - name: Implement the committed design
+        if: steps.current.outputs.allowed == 'true'
         uses: openai/codex-action@306c6a196a99dcc6582530c396a19d2672d5e9ec # v1.14
         with:
-          prompt-file: ${{ runner.temp }}/issue-prompt.txt
+          prompt-file: ${{ runner.temp }}/issue-design/issue-prompt.txt
           openai-api-key: ${{ secrets.OPENAI_API_KEY }}
           permission-profile: ':workspace'
       - name: Check and commit changes
-        if: steps.prepare.outputs.ready == 'true'
+        if: steps.current.outputs.allowed == 'true'
         id: commit
         env:
           BASE: ${{ github.event.repository.default_branch }}
-          ISSUE_NUMBER: ${{ steps.prepare.outputs.issue }}
-          DESIGN_SHA: ${{ steps.design.outputs.sha }}
+          ISSUE_NUMBER: ${{ needs.design.outputs.issue }}
+          DESIGN_SHA: ${{ needs.design.outputs.sha }}
         run: |
           set -euo pipefail
           export BASE_SHA="origin/$BASE"
@@ -117,10 +207,10 @@ jobs:
             echo 'changed=true' >> "$GITHUB_OUTPUT"
           fi
       - name: No changes to propose
-        if: steps.prepare.outputs.ready == 'true' && steps.commit.outputs.changed == 'false'
+        if: steps.current.outputs.allowed == 'true' && steps.commit.outputs.changed == 'false'
         uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1
         env:
-          ISSUE_NUMBER: ${{ steps.prepare.outputs.issue }}
+          ISSUE_NUMBER: ${{ needs.design.outputs.issue }}
         with:
           script: |
             const url = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
@@ -129,7 +219,7 @@ jobs:
         id: bundle
         if: steps.commit.outputs.changed == 'true'
         env:
-          BRANCH: ${{ steps.prepare.outputs.branch }}
+          BRANCH: ${{ needs.design.outputs.branch }}
         run: |
           set -euo pipefail
           git bundle create "$RUNNER_TEMP/issue.bundle" "refs/heads/$BRANCH"
@@ -144,10 +234,10 @@ jobs:
           if-no-files-found: error
           retention-days: 1
       - name: Report implementation failure
-        if: failure() && steps.prepare.outputs.issue != ''
+        if: failure() && needs.design.outputs.issue != ''
         uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1
         env:
-          ISSUE_NUMBER: ${{ steps.prepare.outputs.issue }}
+          ISSUE_NUMBER: ${{ needs.design.outputs.issue }}
         with:
           script: |
             const url = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
