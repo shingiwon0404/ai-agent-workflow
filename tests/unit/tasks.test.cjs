@@ -1,9 +1,19 @@
-const { addTask, removeTask, readTasks, toggleTask } = require('../../public/tasks.js');
+const { addTask, removeTask, readTasks, parseTasks, toggleTask } = require('../../public/tasks.js');
 
 test('adds a trimmed task without mutating the old list', () => {
   const original = [];
   expect(addTask(original, '  문서 작성  ', 'a')).toEqual([{ id: 'a', title: '문서 작성', completed: false }]);
   expect(original).toEqual([]);
+});
+
+test('parsing exposes corruption while preserving valid items and rejecting duplicate ids', () => {
+  expect(parseTasks(null)).toEqual({ tasks: [], recovered: false });
+  expect(parseTasks('{oops')).toEqual({ tasks: [], recovered: true });
+  expect(parseTasks('')).toEqual({ tasks: [], recovered: true });
+  expect(parseTasks('{}')).toEqual({ tasks: [], recovered: true });
+  const data = [{ id: 'a', title: '  valid  ', completed: true }, { id: 'a', title: 'duplicate' },
+    { id: 'b', title: ' ' }, { id: '', title: 'bad id' }, { id: 'c', title: 'x'.repeat(101) }, null];
+  expect(parseTasks(JSON.stringify(data))).toEqual({ tasks: [{ id: 'a', title: 'valid', completed: true }], recovered: true });
 });
 
 test('rejects empty and overlong titles', () => {

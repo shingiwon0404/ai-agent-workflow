@@ -3,16 +3,32 @@
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.TaskLogic = api;
 })(typeof globalThis === 'object' ? globalThis : this, function () {
-  function readTasks(value) {
+  function parseTasks(value) {
     try {
-      const parsed = JSON.parse(value || '[]');
-      if (!Array.isArray(parsed)) return [];
-      return parsed
-        .filter((task) => task && typeof task.id === 'string' && typeof task.title === 'string')
-        .map((task) => ({ ...task, completed: task.completed === true }));
+      const parsed = JSON.parse(value == null ? '[]' : value);
+      if (!Array.isArray(parsed)) return { tasks: [], recovered: true };
+      const ids = new Set();
+      const tasks = [];
+      let recovered = false;
+      for (const task of parsed) {
+        if (!task || typeof task.id !== 'string' || !task.id.trim() || ids.has(task.id) ||
+          typeof task.title !== 'string' || !task.title.trim() || task.title.trim().length > 100) {
+          recovered = true;
+          continue;
+        }
+        const title = task.title.trim();
+        if (title !== task.title) recovered = true;
+        ids.add(task.id);
+        tasks.push({ id: task.id, title, completed: task.completed === true });
+      }
+      return { tasks, recovered };
     } catch {
-      return [];
+      return { tasks: [], recovered: true };
     }
+  }
+
+  function readTasks(value) {
+    return parseTasks(value).tasks;
   }
 
   function addTask(tasks, title, id) {
@@ -29,5 +45,5 @@
     return tasks.filter((task) => task.id !== id);
   }
 
-  return { readTasks, addTask, toggleTask, removeTask };
+  return { parseTasks, readTasks, addTask, toggleTask, removeTask };
 });

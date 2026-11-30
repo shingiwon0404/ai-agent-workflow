@@ -6,17 +6,45 @@ const count = document.querySelector('#task-count');
 const empty = document.querySelector('#empty-state');
 const message = document.querySelector('#message');
 let tasks;
+let recoveryNotice = '';
+let pendingRecovery = null;
+let storageReadDenied = false;
 
 try {
-  tasks = TaskLogic.readTasks(localStorage.getItem(storageKey));
+  const raw = localStorage.getItem(storageKey);
+  const parsed = TaskLogic.parseTasks(raw);
+  tasks = parsed.tasks;
+  if (parsed.recovered) {
+    recoveryNotice = '저장된 목록 일부가 손상되어 복구했어요. 다음 저장 전에 원본을 백업합니다.';
+    pendingRecovery = { raw, key: null };
+    message.textContent = recoveryNotice;
+  }
 } catch {
   tasks = [];
-  message.textContent = '브라우저 저장 공간을 사용할 수 없어 새로고침하면 목록이 사라질 수 있어요.';
+  storageReadDenied = true;
+  recoveryNotice = '브라우저 저장 공간을 사용할 수 없어 새로고침하면 목록이 사라질 수 있어요.';
+  message.textContent = recoveryNotice;
 }
 
 function saveTasks() {
+  if (storageReadDenied) {
+    message.textContent = recoveryNotice;
+    return;
+  }
+  if (pendingRecovery) {
+    try {
+      pendingRecovery.key ||= `${storageKey}.recovery.${crypto.randomUUID()}`;
+      localStorage.setItem(pendingRecovery.key, pendingRecovery.raw);
+      pendingRecovery = null;
+      recoveryNotice = '저장된 목록을 복구했고 손상된 원본을 백업했어요.';
+    } catch {
+      message.textContent = '손상된 원본을 백업하지 못해 저장을 중단했어요. 원본은 유지되며 새 목록은 새로고침하면 사라질 수 있어요.';
+      return;
+    }
+  }
   try {
     localStorage.setItem(storageKey, JSON.stringify(tasks));
+    message.textContent = recoveryNotice;
   } catch {
     message.textContent = '목록을 저장하지 못했어요. 브라우저 저장 공간을 확인해 주세요.';
   }
@@ -35,7 +63,7 @@ function render() {
     checkbox.checked = task.completed;
     checkbox.addEventListener('change', () => {
       tasks = TaskLogic.toggleTask(tasks, task.id);
-      message.textContent = '';
+      message.textContent = recoveryNotice;
       saveTasks();
     });
     const title = document.createElement('span');
@@ -48,7 +76,7 @@ function render() {
     remove.setAttribute('aria-label', `${task.title} 삭제`);
     remove.addEventListener('click', () => {
       tasks = TaskLogic.removeTask(tasks, task.id);
-      message.textContent = '';
+      message.textContent = recoveryNotice;
       saveTasks();
       render();
     });
@@ -65,7 +93,7 @@ form.addEventListener('submit', (event) => {
   try {
     tasks = TaskLogic.addTask(tasks, input.value, crypto.randomUUID());
     input.value = '';
-    message.textContent = '';
+    message.textContent = recoveryNotice;
     saveTasks();
     render();
     input.focus();
