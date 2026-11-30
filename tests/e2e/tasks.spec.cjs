@@ -63,7 +63,10 @@ test('partially recovers duplicate and invalid items without losing the original
   await page.reload();
   await expect(page.locator('#task-count')).toHaveText('1개');
   await expect(page.getByRole('status')).toContainText('손상');
+  await expect(page.locator('#remaining-count')).toHaveText('남은 일 1개');
   await page.getByRole('checkbox', { name: '유효 항목' }).check();
+  await expect(page.locator('#task-count')).toHaveText('1개');
+  await expect(page.locator('#remaining-count')).toHaveText('남은 일 0개');
   const backups = await page.evaluate(() => Object.keys(localStorage).filter(k => k.includes('.recovery.')).map(k => localStorage.getItem(k)));
   expect(backups).toEqual([raw]);
 });
@@ -91,7 +94,9 @@ test('warns on failed writes while keeping memory tasks usable', async ({ page }
   await page.getByRole('button', { name: /추가/ }).click();
   await expect(page.getByRole('status')).toContainText('저장하지 못');
   await expect(page.getByRole('checkbox', { name: '저장 실패 작업' })).toBeVisible();
+  await expect(page.locator('#remaining-count')).toHaveText('남은 일 1개');
   await page.getByRole('checkbox', { name: '저장 실패 작업' }).check();
+  await expect(page.locator('#remaining-count')).toHaveText('남은 일 0개');
   await expect(page.getByRole('status')).toContainText('저장하지 못');
 });
 
@@ -123,6 +128,7 @@ test('accepts 100 characters and keeps a 375px mobile screen within its width', 
   await page.getByLabel('새 할 일').fill('x'.repeat(100));
   await page.getByRole('button', { name: /추가/ }).click();
   await expect(page.locator('#task-count')).toHaveText('1개');
+  await expect(page.locator('#remaining-count')).toBeInViewport({ ratio: 1 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
@@ -172,4 +178,38 @@ test('toggles a legacy task with the keyboard and persists both states', async (
   await page.reload();
   await expect(checkbox).toHaveCount(0);
   await expect(page.getByText('아직 적어둔 일이 없어요.')).toBeVisible();
+});
+
+test('updates total and remaining counts across edits and reload', async ({ page }) => {
+  const expectCounts = async (total, remaining) => {
+    await expect(page.locator('#task-count')).toHaveText(`${total}개`);
+    await expect(page.locator('#remaining-count')).toHaveText(`남은 일 ${remaining}개`);
+  };
+
+  await page.goto('/');
+  await expectCounts(0, 0);
+  await page.getByLabel('새 할 일').fill('첫 번째 할 일');
+  await page.getByRole('button', { name: /추가/ }).click();
+  await expectCounts(1, 1);
+  await page.getByLabel('새 할 일').fill('두 번째 할 일');
+  await page.getByRole('button', { name: /추가/ }).click();
+  await expectCounts(2, 2);
+
+  const first = page.getByRole('checkbox', { name: '첫 번째 할 일' });
+  await first.focus();
+  await page.keyboard.press('Space');
+  await expectCounts(2, 1);
+  await expect(first).toBeFocused();
+  await page.keyboard.press('Space');
+  await expectCounts(2, 2);
+  await expect(first).toBeFocused();
+  await page.keyboard.press('Space');
+  await page.reload();
+  await expectCounts(2, 1);
+  await expect(first).toBeChecked();
+
+  await page.getByRole('button', { name: '첫 번째 할 일 삭제' }).click();
+  await expectCounts(1, 1);
+  await page.getByRole('button', { name: '두 번째 할 일 삭제' }).click();
+  await expectCounts(0, 0);
 });
