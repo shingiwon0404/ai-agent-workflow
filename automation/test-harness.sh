@@ -76,7 +76,12 @@ run() { # name runner command...
 BASE_UNIT=$(run baseline-unit as_trusted "${JEST[@]}")
 BASE_E2E=$(run baseline-e2e as_trusted "${PW[@]}" --list)
 UNIT=$(run unit as_harness "$RUN/candidate" "${JEST[@]}")
-E2E=$(run e2e as_trusted env "HARNESS_APP=$RUN/candidate" HARNESS_SERVER_USER=harness "HARNESS_SERVER_HOME=$SCRATCH" "${PW[@]}")
+# The candidate server runs as the unprivileged user, started and stopped here: Playwright could not
+# signal another user's process and would wait for it forever.
+PORT=3000 BASE_PATH=/ai-agent-workflow
+(cd "$RUN/candidate" && sudo -u harness env -i "PATH=$PATH" "HOME=$SCRATCH" "PORT=$PORT" "BASE_PATH=$BASE_PATH" node server.cjs > "$OUT/server.log" 2>&1 < /dev/null &)
+for _ in $(seq 1 60); do curl -fsS -o /dev/null "http://127.0.0.1:$PORT$BASE_PATH/" && break; sleep 0.5; done
+E2E=$(run e2e as_trusted env "HARNESS_APP=$RUN/candidate" HARNESS_EXTERNAL_SERVER=1 "TEST_PORT=$PORT" "${PW[@]}")
 printf '{"baselineUnit":%d,"baselineE2e":%d,"unit":%d,"e2e":%d}\n' "$BASE_UNIT" "$BASE_E2E" "$UNIT" "$E2E" > "$OUT/exit-codes.json"
 tail -n 30 "$OUT/unit.log" "$OUT/e2e.log" >&2 || true
 
