@@ -67,6 +67,9 @@ test('candidate code runs only in the read-only trusted harness job before the A
   expect(script).toContain('sudo -u harness env -i');
   expect(script).toContain('npm ci --ignore-scripts');
   expect(script).toContain('--config "$RUN/config/jest.config.cjs"');
+  // The Playwright reporting process loads only trusted code; the candidate app is a separate unprivileged server.
+  expect(script).toMatch(/E2E=\$\(run e2e as_trusted env "HARNESS_APP=\$RUN\/candidate" HARNESS_SERVER_USER=harness/);
+  expect(fs.readFileSync(path.join(root, 'automation/harness/playwright.config.cjs'), 'utf8')).toContain("testDir: path.join(root, 'tests/e2e')");
 });
 
 test('irreversible drop-sudo permits only one Codex invocation in each fresh job', () => {

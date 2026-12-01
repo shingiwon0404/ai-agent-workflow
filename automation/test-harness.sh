@@ -11,10 +11,15 @@
 #   * forces trusted Jest/Playwright configuration from the default branch;
 #   * runs all candidate-controlled code as an unprivileged `harness` user with a cleared
 #     environment (no GitHub token, no secrets) and kills that user's processes afterwards;
-#   * collects reports from the runner's stdout pipes into a runner-only directory and
-#     rejects any output that is not exactly one JSON report;
-#   * runs the trusted default-branch suite to obtain the baseline test inventory, so
-#     existing tests cannot silently disappear from the candidate run.
+#   * E2E: the Playwright process that collects tests and writes the report runs as the runner
+#     user and loads only trusted code (default-branch config, E2E tests and Playwright). The
+#     candidate application is a separate `harness` server process reached over HTTP, so it
+#     cannot write into or signal the reporting process;
+#   * Unit: candidate tests necessarily import candidate modules in-process (Jest workers run as
+#     `harness`); integrity against deliberately self-forging unit code rests on the independent
+#     review of the immutable diff, while the default-branch test inventory must still pass;
+#   * collects reports from stdout pipes into a runner-only directory and rejects any output
+#     that is not exactly one JSON report.
 set -euo pipefail
 
 TRUSTED=$(realpath "$1"); CANDIDATE=$(realpath "$2"); OUT=$3; SHA=$4; BASE=$5
@@ -40,39 +45,38 @@ for tree in candidate trusted; do (cd "$RUN/$tree" && as_root npm ci --ignore-sc
 # Browsers and their OS packages come from the trusted Playwright as root.
 BROWSERS=$RUN/browsers
 (cd "$RUN/trusted" && as_root env "PLAYWRIGHT_BROWSERS_PATH=$BROWSERS" node node_modules/@playwright/test/cli.js install --with-deps chromium >&2)
-version() { node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).version' "$1/node_modules/@playwright/test/package.json"; }
-if [ "$(version "$RUN/candidate")" != "$(version "$RUN/trusted")" ]; then
-  # An owner-approved Playwright change: the candidate's own browser build lives in candidate-owned scratch.
-  BROWSERS=$SCRATCH/browsers
-fi
+TRUSTED_SCRATCH=$(mktemp -d)
 
-as_harness() {
+as_harness() { # candidate-controlled code: unprivileged user, cleared environment
   local root=$1; shift
   (cd "$root" && timeout 1200 sudo -u harness env -i "PATH=$PATH" "HOME=$SCRATCH" "TMPDIR=$SCRATCH/tmp" CI=true LANG=C.UTF-8 \
-    "HARNESS_ROOT=$root" "HARNESS_CACHE=$SCRATCH/jest-cache-$(basename "$root")" "HARNESS_SCRATCH=$SCRATCH" \
+    "HARNESS_ROOT=$root" "HARNESS_CACHE=$SCRATCH/jest-cache-$(basename "$root")" "$@")
+}
+as_trusted() { # trusted code only: runner user, cleared environment
+  (cd "$RUN/trusted" && timeout 1200 env -i "PATH=$PATH" "HOME=$TRUSTED_SCRATCH" "TMPDIR=$TRUSTED_SCRATCH" CI=true LANG=C.UTF-8 \
+    "HARNESS_ROOT=$RUN/trusted" "HARNESS_CACHE=$TRUSTED_SCRATCH/jest-cache" "HARNESS_SCRATCH=$TRUSTED_SCRATCH" \
     "PLAYWRIGHT_BROWSERS_PATH=$BROWSERS" TEST_BASE_PATH=/ai-agent-workflow "$@")
 }
-if [ "$BROWSERS" = "$SCRATCH/browsers" ]; then as_harness "$RUN/candidate" node node_modules/@playwright/test/cli.js install chromium >&2; fi
 
-# A fresh Jest cache has no timing data, so with two workers the candidate test code runs only in
-# worker processes, never in the parent process that writes the JSON report.
+# A fresh Jest cache has no timing data, so with two workers the candidate test code runs in
+# worker processes rather than in the parent process that writes the JSON report.
 JEST=(node node_modules/jest/bin/jest.js --config "$RUN/config/jest.config.cjs" --json --ci --maxWorkers=2)
 PW=(node node_modules/@playwright/test/cli.js test --config "$RUN/config/playwright.config.cjs")
 
-run() { # name root command...
-  local name=$1 root=$2; shift 2
+run() { # name runner command...
+  local name=$1; shift
   set +e
-  as_harness "$root" "$@" > "$OUT/$name.json" 2> "$OUT/$name.log"
+  "$@" > "$OUT/$name.json" 2> "$OUT/$name.log"
   local code=$?
   set -e
   sudo pkill -9 -u harness || true
   echo "$code"
 }
 
-BASE_UNIT=$(run baseline-unit "$RUN/trusted" "${JEST[@]}")
-BASE_E2E=$(run baseline-e2e "$RUN/trusted" "${PW[@]}" --list)
-UNIT=$(run unit "$RUN/candidate" "${JEST[@]}")
-E2E=$(run e2e "$RUN/candidate" "${PW[@]}")
+BASE_UNIT=$(run baseline-unit as_trusted "${JEST[@]}")
+BASE_E2E=$(run baseline-e2e as_trusted "${PW[@]}" --list)
+UNIT=$(run unit as_harness "$RUN/candidate" "${JEST[@]}")
+E2E=$(run e2e as_trusted env "HARNESS_APP=$RUN/candidate" HARNESS_SERVER_USER=harness "HARNESS_SERVER_HOME=$SCRATCH" "${PW[@]}")
 printf '{"baselineUnit":%d,"baselineE2e":%d,"unit":%d,"e2e":%d}\n' "$BASE_UNIT" "$BASE_E2E" "$UNIT" "$E2E" > "$OUT/exit-codes.json"
 tail -n 30 "$OUT/unit.log" "$OUT/e2e.log" >&2 || true
 

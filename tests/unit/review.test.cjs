@@ -148,24 +148,47 @@ function gateGithub(gate) {
   github.rest.repos.getCombinedStatusForRef = jest.fn().mockResolvedValue({ data: { statuses: gate ? [gate] : [] } });
   github.rest.repos.createCommitStatus = jest.fn();
   github.rest.pulls.listReviews = jest.fn();
-  github.rest.checks = { listForRef: jest.fn() };
+  github.rest.actions = ciActions();
   return github;
 }
 
-const check = (name, conclusion, id = 1) => ({ id, name, status: conclusion ? 'completed' : 'in_progress', conclusion, app: { slug: 'github-actions' } });
+const unitCi = () => ({ success: true, numTotalTests: 2, numPassedTests: 2, numFailedTests: 0, testResults: [{ assertionResults: [{ status: 'passed' }, { status: 'passed' }] }] });
+const e2eCi = () => ({ stats: { expected: 1, unexpected: 0 } });
+function ciActions(state = {}) {
+  state.runs ??= [{ id: 20, workflow_id: 9, head_sha: 'head', path: '.github/workflows/ci.yml', event: 'pull_request', status: 'completed', conclusion: 'success' }];
+  state.jobs ??= [{ name: 'Unit tests', conclusion: 'success' }, { name: 'E2E tests', conclusion: 'success' }];
+  state.reports ??= { unit: unitCi(), e2e: e2eCi() };
+  state.expired ??= false;
+  const actions = {
+    getWorkflow: jest.fn().mockResolvedValue({ data: { id: 9 } }),
+    listWorkflowRuns: jest.fn(), listJobsForWorkflowRun: jest.fn(),
+    listWorkflowRunArtifacts: jest.fn(async ({ run_id }) => ({ data: { artifacts: [{ id: 31, name: `unit-report-${run_id}`, expired: state.expired }, { id: 32, name: `e2e-report-${run_id}`, expired: state.expired }] } })),
+    downloadArtifact: jest.fn(async ({ artifact_id }) => ({ status: 200, data: artifact_id === 31 ? zip('unit-results.json', state.reports.unit) : zip('e2e-results.json', state.reports.e2e) })),
+  };
+  actions.state = state;
+  return actions;
+}
+const ciPaginate = (actions, other = async () => []) => async (method, params) =>
+  method === actions.listWorkflowRuns ? actions.state.runs : method === actions.listJobsForWorkflowRun ? actions.state.jobs : other(method, params);
 
-test('mandatory official Unit/E2E CI must be complete and successful', async () => {
-  const github = { rest: { checks: { listForRef: jest.fn() } }, paginate: jest.fn() };
-  github.paginate.mockResolvedValue([check('Unit tests', 'success'), check('E2E tests', 'success')]);
+test('mandatory CI is the latest official ci.yml run with both jobs and reports passing', async () => {
+  const actions = ciActions();
+  const github = { rest: { actions }, paginate: jest.fn(ciPaginate(actions)) };
   await expect(ciState(github, context, 'head')).resolves.toBe('success');
-  github.paginate.mockResolvedValue([check('Unit tests', 'success'), check('E2E tests', null)]);
+  actions.state.runs = [{ ...actions.state.runs[0], status: 'in_progress', conclusion: null }];
   await expect(ciState(github, context, 'head')).resolves.toBe('pending');
-  github.paginate.mockResolvedValue([check('Unit tests', 'success')]);
-  await expect(ciState(github, context, 'head')).resolves.toBe('pending');
-  github.paginate.mockResolvedValue([check('Unit tests', 'success', 1), check('Unit tests', 'failure', 2), check('E2E tests', 'success')]);
+  actions.state.runs = [{ ...actions.state.runs[0], id: 19, status: 'completed', conclusion: 'success' }, { ...actions.state.runs[0], id: 21, status: 'completed', conclusion: 'failure' }];
   await expect(ciState(github, context, 'head')).resolves.toBe('failure');
-  github.paginate.mockResolvedValue([{ ...check('Unit tests', 'success'), app: { slug: 'other-app' } }, check('E2E tests', 'success')]);
+  actions.state.runs = [{ ...actions.state.runs[0], id: 22, path: '.github/workflows/other.yml' }];
   await expect(ciState(github, context, 'head')).resolves.toBe('pending');
+  actions.state.runs = [{ ...actions.state.runs[0], id: 23, path: '.github/workflows/ci.yml', conclusion: 'success', status: 'completed' }];
+  actions.state.jobs = [{ name: 'Unit tests', conclusion: 'success' }];
+  await expect(ciState(github, context, 'head')).resolves.toBe('failure');
+  actions.state.jobs = [{ name: 'Unit tests', conclusion: 'success' }, { name: 'E2E tests', conclusion: 'success' }];
+  actions.state.reports.e2e = { stats: { expected: 0, unexpected: 0 } };
+  await expect(ciState(github, context, 'head')).resolves.toBe('failure');
+  actions.state.expired = true;
+  await expect(ciState(github, context, 'head')).resolves.toBe('success');
 });
 
 test('only default-branch review workflow runs can supply a cached verdict', async () => {
@@ -209,12 +232,13 @@ test('a reused verdict also requires that run’s passing harness evidence for t
 test('review waits for, and fails on, mandatory CI before running the harness or AI review', async () => {
   const github = gateGithub();
   const core = { setOutput: jest.fn() };
-  let checks = [check('Unit tests', 'success'), check('E2E tests', null)];
-  github.paginate.mockImplementation(async method => method === github.rest.pulls.listReviews ? [] : method === github.rest.checks.listForRef ? checks : [{ sha: 'design' }, { sha: 'code' }]);
+  const actions = github.rest.actions;
+  actions.state.runs = [{ ...actions.state.runs[0], status: 'in_progress', conclusion: null }];
+  github.paginate.mockImplementation(ciPaginate(actions, async method => method === github.rest.pulls.listReviews ? [] : [{ sha: 'design' }, { sha: 'code' }]));
   await prepare({ github, context, core, number: 4, sha: 'head', directory: 'unused' });
   expect(core.setOutput).not.toHaveBeenCalled();
   expect(github.rest.repos.createCommitStatus).toHaveBeenLastCalledWith(expect.objectContaining({ context: 'Review gate', state: 'pending', description: 'Waiting for mandatory Unit/E2E CI.' }));
-  checks = [check('Unit tests', 'success'), check('E2E tests', 'failure')];
+  actions.state.runs = [{ ...actions.state.runs[0], status: 'completed', conclusion: 'failure' }];
   await prepare({ github, context, core, number: 4, sha: 'head', directory: 'unused' });
   expect(github.rest.repos.createCommitStatus).toHaveBeenLastCalledWith(expect.objectContaining({ context: 'Review gate', state: 'failure', description: 'Mandatory Unit/E2E CI failed.' }));
 });

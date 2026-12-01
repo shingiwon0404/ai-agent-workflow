@@ -89,9 +89,10 @@ async function validate({ github, context, number, sha }) {
   return { pull, specs, identity, base, behind };
 }
 
-// Dependencies come from the candidate lockfile; changing them needs owner approval at this head.
+// Unit dependencies come from the candidate lockfile and the official CI definition from the candidate
+// branch; changing either needs owner approval at this head.
 async function toolingChanged(github, context, pull) {
-  for (const file of ['package.json', 'package-lock.json']) {
+  for (const file of ['package.json', 'package-lock.json', '.github/workflows/ci.yml']) {
     const base = (await github.rest.repos.getContent({ ...context.repo, path: file, ref: context.payload.repository.default_branch })).data;
     const head = (await github.rest.repos.getContent({ ...context.repo, path: file, ref: pull.head.sha })).data;
     if (base.sha !== head.sha) return true;
@@ -158,16 +159,29 @@ async function cached(github, context, pull, identity, { base, ownerApproved } =
   } catch (e) { if ([404, 410].includes(e.status)) return null; throw e; }
 }
 
-// Mandatory official CI (latest Unit/E2E check runs from GitHub Actions) must also have passed.
+function ciReportsPassed(unit, e2e) {
+  const cases = unit?.testResults?.flatMap(s => s.assertionResults || []) || [];
+  return unit?.success === true && unit.numFailedTests === 0 && unit.numTotalTests > 0 && unit.numPassedTests === unit.numTotalTests && cases.length === unit.numTotalTests && cases.every(a => a.status === 'passed')
+    && e2e?.stats?.expected > 0 && e2e.stats.unexpected === 0;
+}
+
+// Mandatory official CI: the latest run of the default-branch ci.yml workflow for this head must have
+// completed successfully with both Unit and E2E jobs passing in that same run. Its uploaded reports
+// are checked while they exist; after expiry the fresh harness evidence carries the test proof.
 async function ciState(github, context, sha) {
-  const runs = await github.paginate(github.rest.checks.listForRef, { ...context.repo, ref: sha, filter: 'latest', per_page: 100 });
-  let state = 'success';
-  for (const name of ['Unit tests', 'E2E tests']) {
-    const latest = runs.filter(r => r.name === name && r.app?.slug === 'github-actions').sort((a, b) => b.id - a.id)[0];
-    if (latest?.status === 'completed' && latest.conclusion !== 'success') return 'failure';
-    if (latest?.status !== 'completed') state = 'pending';
-  }
-  return state;
+  const workflow = (await github.rest.actions.getWorkflow({ ...context.repo, workflow_id: 'ci.yml' })).data;
+  const runs = await github.paginate(github.rest.actions.listWorkflowRuns, { ...context.repo, workflow_id: workflow.id, head_sha: sha, per_page: 100 });
+  const latest = runs.filter(r => r.head_sha === sha && r.workflow_id === workflow.id && r.path?.startsWith('.github/workflows/ci.yml') && ['pull_request', 'workflow_dispatch', 'push'].includes(r.event))
+    .sort((a, b) => b.id - a.id)[0];
+  if (!latest || latest.status !== 'completed') return 'pending';
+  if (latest.conclusion !== 'success') return 'failure';
+  const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, { ...context.repo, run_id: latest.id, filter: 'latest', per_page: 100 });
+  for (const name of ['Unit tests', 'E2E tests']) if (jobs.find(j => j.name === name)?.conclusion !== 'success') return 'failure';
+  const { data } = await github.rest.actions.listWorkflowRunArtifacts({ ...context.repo, run_id: latest.id, per_page: 100 });
+  const unit = data.artifacts.find(a => a.name === `unit-report-${latest.id}`), e2e = data.artifacts.find(a => a.name === `e2e-report-${latest.id}`);
+  if (!unit || !e2e) return 'failure';
+  if (!unit.expired && !e2e.expired && !ciReportsPassed(await artifactJSON(github, context, unit, 'unit-results.json'), await artifactJSON(github, context, e2e, 'e2e-results.json'))) return 'failure';
+  return 'success';
 }
 
 function validVerdict(value) {
@@ -198,7 +212,7 @@ async function prepare({ github, context, core, number, sha, directory }) {
     const ci = await ciState(github, context, sha);
     if (ci === 'failure') { await status(github, context, sha, 'Review gate', 'failure', 'Mandatory Unit/E2E CI failed.'); return; }
     if (ci !== 'success') { await status(github, context, sha, 'Review gate', 'pending', 'Waiting for mandatory Unit/E2E CI.'); return; }
-    if (!review.owner && await toolingChanged(github, context, pull)) { await status(github, context, sha, 'Review gate', 'pending', 'Dependency changes need owner approval at this head.'); return; }
+    if (!review.owner && await toolingChanged(github, context, pull)) { await status(github, context, sha, 'Review gate', 'pending', 'Dependency or CI definition changes need owner approval at this head.'); return; }
     const prior = context.payload.inputs?.force === 'true' ? null : await cached(github, context, pull, identity, { base, ownerApproved: review.owner });
     if (prior) { await status(github, context, sha, 'Review gate', prior.verdict.approved ? 'success' : 'failure', `${prior.verdict.approved ? 'AI' : 'Rejected'}:${identity}`, prior.target); return; }
     // No valid cached verdict (none, changed identity or expired artifacts): run fresh harness tests and review.
@@ -246,4 +260,4 @@ async function publish({ github, context, snapshot, verdict, evidence, failure }
   }
 }
 
-module.exports = { discover, prepare, publish, validate, issueNumbers, assertSpec, toolingChanged, status, cached, ciState, trustedReviewRun, validVerdict };
+module.exports = { discover, prepare, publish, validate, issueNumbers, assertSpec, toolingChanged, status, cached, ciState, ciReportsPassed, trustedReviewRun, validVerdict };
