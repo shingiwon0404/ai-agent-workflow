@@ -39,7 +39,7 @@ test('irreversible drop-sudo permits only one Codex invocation in each fresh job
     const calls = job.steps.filter(step => step.uses?.startsWith('openai/codex-action@'));
     expect(calls.length).toBeLessThanOrEqual(1);
     for (const call of calls) {
-      expect(call.with['permission-profile']).toBe(':workspace');
+      expect(call.with['permission-profile']).toBe(call.with['working-directory']?.includes('release-review') ? ':read-only' : ':workspace');
       expect(call.with['safety-strategy']).not.toBe('unsafe');
     }
   }

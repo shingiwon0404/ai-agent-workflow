@@ -1,7 +1,20 @@
 const { test, expect } = require('@playwright/test');
 
+test('Pages mount loads styled relative assets and rejects origin-root assets', async ({ page, request }) => {
+  const stylesheet = page.waitForResponse(response => response.url().endsWith('/styles.css'));
+  await page.goto('./');
+  expect((await stylesheet).ok()).toBe(true);
+  await expect(page.locator('.board')).toHaveCSS('border-radius', '20px');
+  await page.getByRole('link', {name: '한 걸음 홈'}).click();
+  await expect(page.getByLabel('새 할 일')).toBeVisible();
+  if (process.env.TEST_BASE_PATH) {
+    expect((await request.get('/styles.css')).status()).toBe(404);
+    expect(await page.evaluate(() => [...document.scripts].filter(s => s.src).every(s => s.src.includes('/ai-agent-workflow/')))).toBe(true);
+  }
+});
+
 test('adds, persists and removes a task', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('./');
   await expect(page.getByText('아직 적어둔 일이 없어요.')).toBeVisible();
   await page.getByLabel('새 할 일').fill('프로젝트 정리하기');
   await page.getByRole('button', { name: /추가/ }).click();
@@ -14,7 +27,7 @@ test('adds, persists and removes a task', async ({ page }) => {
 });
 
 test('backs up corrupt data before saving a recovered list', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('./');
   await page.evaluate(() => localStorage.setItem('small-steps.tasks.v1', '{oops'));
   await page.reload();
   await expect(page.getByRole('status')).toContainText('손상');
@@ -33,7 +46,7 @@ test('backs up corrupt data before saving a recovered list', async ({ page }) =>
 });
 
 test('preserves corrupt original when backup fails and retries backup before saving', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('./');
   await page.evaluate(() => localStorage.setItem('small-steps.tasks.v1', '{oops'));
   await page.reload();
   await page.evaluate(() => {
@@ -57,7 +70,7 @@ test('preserves corrupt original when backup fails and retries backup before sav
 });
 
 test('partially recovers duplicate and invalid items without losing the original backup', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('./');
   const raw = JSON.stringify([{ id: 'a', title: '유효 항목' }, { id: 'a', title: '중복 항목' }, { id: 'b', title: '' }]);
   await page.evaluate(value => localStorage.setItem('small-steps.tasks.v1', value), raw);
   await page.reload();
@@ -72,7 +85,7 @@ test('partially recovers duplicate and invalid items without losing the original
 });
 
 test('does not overwrite unreadable stored data and keeps the read warning visible', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('./');
   const raw = JSON.stringify([{ id: 'a', title: '기존 항목' }]);
   await page.evaluate(value => localStorage.setItem('small-steps.tasks.v1', value), raw);
   await page.addInitScript(() => {
@@ -88,7 +101,7 @@ test('does not overwrite unreadable stored data and keeps the read warning visib
 });
 
 test('warns on failed writes while keeping memory tasks usable', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('./');
   await page.evaluate(() => { Storage.prototype.setItem = function () { throw new Error('quota'); }; });
   await page.getByLabel('새 할 일').fill('저장 실패 작업');
   await page.getByRole('button', { name: /추가/ }).click();
@@ -101,7 +114,7 @@ test('warns on failed writes while keeping memory tasks usable', async ({ page }
 });
 
 test('keeps the backup and original when the recovered list write fails', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('./');
   await page.evaluate(() => localStorage.setItem('small-steps.tasks.v1', '{oops'));
   await page.reload();
   await page.evaluate(() => {
@@ -124,7 +137,7 @@ test('keeps the backup and original when the recovered list write fails', async 
 
 test('accepts 100 characters and keeps a 375px mobile screen within its width', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
-  await page.goto('/');
+  await page.goto('./');
   await page.getByLabel('새 할 일').fill('x'.repeat(100));
   await page.getByRole('button', { name: /추가/ }).click();
   await expect(page.locator('#task-count')).toHaveText('1개');
@@ -133,7 +146,7 @@ test('accepts 100 characters and keeps a 375px mobile screen within its width', 
 });
 
 test('rejects a blank task and displays user text as text', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('./');
   await page.getByLabel('새 할 일').fill('   ');
   await page.getByRole('button', { name: /추가/ }).click();
   await expect(page.getByRole('status')).toContainText('1자 이상');
@@ -144,7 +157,7 @@ test('rejects a blank task and displays user text as text', async ({ page }) => 
 });
 
 test('toggles a legacy task with the keyboard and persists both states', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('./');
   await page.evaluate(() => {
     localStorage.setItem('small-steps.tasks.v1', JSON.stringify([
       { id: 'legacy', title: '이전 할 일' },
@@ -186,7 +199,7 @@ test('updates total and remaining counts across edits and reload', async ({ page
     await expect(page.locator('#remaining-count')).toHaveText(`남은 일 ${remaining}개`);
   };
 
-  await page.goto('/');
+  await page.goto('./');
   await expectCounts(0, 0);
   await page.getByLabel('새 할 일').fill('첫 번째 할 일');
   await page.getByRole('button', { name: /추가/ }).click();
