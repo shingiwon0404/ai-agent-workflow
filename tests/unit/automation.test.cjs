@@ -22,6 +22,7 @@ beforeEach(() => {
   core = { setOutput: jest.fn(), notice: jest.fn() };
   process.env.ISSUE_NUMBER = '3'; process.env.BRANCH = 'ai/issue-3';
   process.env.UNIT_RESULT = 'success'; process.env.E2E_RESULT = 'success';
+  process.env.EXPECTED_SHA = 'a'.repeat(40);
   process.env.EXPECTED_FINGERPRINT = fingerprint({ title: 'Feature', body: validBody });
 });
 
@@ -41,6 +42,13 @@ test('incomplete requirements get a request for information and never start the 
   await prepare({ github, context, core });
   expect(status).toHaveBeenCalledWith(github, context, 3, expect.stringContaining('More information'));
   expect(core.setOutput).not.toHaveBeenCalledWith('ready', 'true');
+});
+
+test('manual maintenance is routed without invoking the coding agent', async () => {
+  const github = prepareGithub('## Scope\nMaintain workflow policies.\n\nAgent: manual');
+  await prepare({ github, context, core });
+  expect(core.setOutput).not.toHaveBeenCalledWith('ready', 'true');
+  expect(github.rest.repos.getCollaboratorPermissionLevel).not.toHaveBeenCalled();
 });
 
 test('an issue without write access cannot start the agent', async () => {

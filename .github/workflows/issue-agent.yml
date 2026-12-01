@@ -8,6 +8,16 @@ on:
         description: Open issue number to retry
         required: true
         type: string
+      maintenance_pr:
+        description: Explicit maintenance PR review/bootstrap; bypasses the coding stages.
+        required: false
+        default: ''
+        type: string
+      expected_sha:
+        description: Exact maintenance PR head SHA.
+        required: false
+        default: ''
+        type: string
 concurrency:
   group: issue-agent-${{ github.event.issue.number || inputs.issue_number }}
   cancel-in-progress: false
@@ -17,6 +27,7 @@ permissions:
   pull-requests: read
 jobs:
   design:
+    if: inputs.maintenance_pr == ''
     name: Design issue
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -383,6 +394,7 @@ jobs:
           BRANCH: ${{ needs.implement.outputs.branch }}
           UNIT_RESULT: ${{ needs.unit.result }}
           E2E_RESULT: ${{ needs.e2e.result }}
+          EXPECTED_SHA: ${{ needs.implement.outputs.sha }}
           EXPECTED_FINGERPRINT: ${{ needs.implement.outputs.fingerprint }}
         with:
           script: await require('./automation/publish.cjs')({github, context, core});
@@ -406,7 +418,11 @@ jobs:
             }
             const ref = await github.rest.git.getRef({ ...context.repo, ref: `heads/${process.env.BRANCH}` });
             if (ref.data.object.sha !== process.env.EXPECTED_SHA) throw new Error('The branch changed after testing. Retry the issue.');
-            await github.rest.actions.createWorkflowDispatch({ ...context.repo, workflow_id: 'ci.yml', ref: process.env.BRANCH });
+            const pulls = await github.paginate(github.rest.pulls.list, { ...context.repo, state: 'open', head: `${context.repo.owner}:${process.env.BRANCH}`, per_page: 100 });
+            const pull = pulls.find(p => p.head.sha === process.env.EXPECTED_SHA);
+            if (!pull) throw new Error('No open PR matches the tested SHA.');
+            await github.rest.actions.createWorkflowDispatch({ ...context.repo, workflow_id: 'ci.yml', ref: process.env.BRANCH,
+              inputs: { pull_number: String(pull.number), expected_sha: process.env.EXPECTED_SHA } });
       - name: Report outcome
         if: always() && steps.pr.outputs.stopped != 'true' && steps.dispatch.outputs.stopped != 'true'
         uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1
@@ -421,3 +437,18 @@ jobs:
             const url = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const result = process.env.PR_URL ? `Pull request: ${process.env.PR_URL}` : 'Pull request creation failed; check the run logs and retry.';
             await require('./automation/comments.cjs').status(github, context, Number(process.env.ISSUE_NUMBER), `${result}\n\nUnit: ${process.env.UNIT_RESULT}; E2E: ${process.env.E2E_RESULT}; CI dispatch: ${process.env.DISPATCH_RESULT}. [Run](${url})`);
+
+  maintenance_review:
+    if: github.event_name == 'workflow_dispatch' && inputs.maintenance_pr != ''
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      checks: read
+      statuses: write
+    uses: ./.github/workflows/governance-run.yml
+    with:
+      pull_number: ${{ inputs.maintenance_pr }}
+      expected_sha: ${{ inputs.expected_sha }}
+      trusted_ref: ${{ github.sha }}
+    secrets: inherit

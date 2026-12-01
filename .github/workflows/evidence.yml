@@ -1,0 +1,32 @@
+name: Project evidence
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: [Publish GitHub Pages]
+    types: [completed]
+  schedule:
+    - cron: '0 0 * * *'
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+  actions: read
+  pages: read
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea
+        with:
+          script: |
+            await require('./automation/scorecard.cjs').exportScorecard({github, context, directory: `${process.env.RUNNER_TEMP}/evidence`});
+            await core.summary.addRaw(require('node:fs').readFileSync(`${process.env.RUNNER_TEMP}/evidence/scorecard.md`, 'utf8')).write();
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: project-evidence-${{ github.run_id }}
+          path: ${{ runner.temp }}/evidence/
+          retention-days: 90

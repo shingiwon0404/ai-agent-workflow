@@ -1,0 +1,21 @@
+name: Maintenance or documentation
+description: Changes to workflow policies, deployment, documentation, or presentation.
+title: "[Maintenance] "
+body:
+  - type: markdown
+    attributes:
+      value: "Agent: manual"
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: Describe the change and the issue/spec it affects.
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done
+      description: List observable acceptance outcomes.
+    validations:
+      required: true

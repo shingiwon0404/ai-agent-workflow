@@ -8,6 +8,8 @@ module.exports = async ({ github, context, core }) => {
   const unit = process.env.UNIT_RESULT;
   const e2e = process.env.E2E_RESULT;
   const passed = unit === 'success' && e2e === 'success';
+  const sha = process.env.EXPECTED_SHA;
+  if (!/^[a-f0-9]{40}$/.test(sha || '')) throw new Error('The tested commit SHA is required.');
   const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
   const check = await currentIssue({ github, context, number, expected: process.env.EXPECTED_FINGERPRINT });
   if (!check.allowed) {
@@ -20,7 +22,8 @@ module.exports = async ({ github, context, core }) => {
     `Closes #${number}`,
     '',
     '## Automated validation',
-    `- [Committed issue design](${context.serverUrl}/${owner}/${repo}/blob/${branch}/docs/specs/issue-${number}.md)`,
+    `- Tested commit: \`${sha}\``,
+    `- [Committed issue design](${context.serverUrl}/${owner}/${repo}/blob/${sha}/docs/specs/issue-${number}.md)`,
     `- Unit tests: **${unit}**`,
     `- E2E tests: **${e2e}**`,
     `- [Workflow run and test logs](${runUrl})`,

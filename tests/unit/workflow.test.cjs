@@ -23,7 +23,7 @@ afterEach(() => {
 
 test('both workflow files parse and all inline GitHub scripts compile', () => {
   const ci = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8'));
-  for (const configuration of [workflow, ci]) for (const job of Object.values(configuration.jobs)) for (const step of job.steps) {
+  for (const configuration of [workflow, ci]) for (const job of Object.values(configuration.jobs)) for (const step of job.steps || []) {
     if (step.with?.script) expect(() => new AsyncFunction('require', 'github', 'context', 'core', step.with.script)).not.toThrow();
   }
   const steps = workflow.jobs.design.steps;
@@ -36,7 +36,7 @@ test('both workflow files parse and all inline GitHub scripts compile', () => {
 
 test('irreversible drop-sudo permits only one Codex invocation in each fresh job', () => {
   for (const job of Object.values(workflow.jobs)) {
-    const calls = job.steps.filter(step => step.uses?.startsWith('openai/codex-action@'));
+    const calls = (job.steps || []).filter(step => step.uses?.startsWith('openai/codex-action@'));
     expect(calls.length).toBeLessThanOrEqual(1);
     for (const call of calls) {
       expect(call.with['permission-profile']).toBe(':workspace');
@@ -62,8 +62,9 @@ test('the real branch guard script emits allowed=false for a cancelled issue', a
 
 function dispatchGithub(data = issue, sha = 'tested-sha') {
   return { rest: { issues: { get: jest.fn().mockResolvedValue({ data }), listComments: jest.fn(), createComment: jest.fn().mockResolvedValue({}) },
+    pulls: { list: jest.fn() },
     git: { getRef: jest.fn().mockResolvedValue({ data: { object: { sha } } }) },
-    actions: { createWorkflowDispatch: jest.fn().mockResolvedValue({}) } }, paginate: jest.fn().mockResolvedValue([]) };
+    actions: { createWorkflowDispatch: jest.fn().mockResolvedValue({}) } }, paginate: jest.fn().mockResolvedValue([{ number: 4, head: { sha } }]) };
 }
 const dispatchStep = workflow.jobs.publish.steps.find(s => s.id === 'dispatch');
 
@@ -87,5 +88,25 @@ test('dispatch refuses an untested SHA and propagates API failures', async () =>
 test('dispatch runs CI for an unchanged issue and the verified branch', async () => {
   const github = dispatchGithub();
   await execute(dispatchStep, github, { setOutput: jest.fn() });
-  expect(github.rest.actions.createWorkflowDispatch).toHaveBeenCalledWith({ ...context.repo, workflow_id: 'ci.yml', ref: 'ai/issue-3' });
+  expect(github.rest.actions.createWorkflowDispatch).toHaveBeenCalledWith({ ...context.repo, workflow_id: 'ci.yml', ref: 'ai/issue-3', inputs: { pull_number: '4', expected_sha: 'tested-sha' } });
+});
+
+test('dispatch rejects a PR that no longer matches the tested SHA', async () => {
+  const github = dispatchGithub();
+  github.paginate.mockResolvedValue([{ number: 4, head: { sha: 'changed' } }]);
+  await expect(execute(dispatchStep, github, { setOutput: jest.fn() })).rejects.toThrow('No open PR');
+  expect(github.rest.actions.createWorkflowDispatch).not.toHaveBeenCalled();
+});
+
+test('all workflows compile and privileged review jobs use trusted code', () => {
+  for (const file of fs.readdirSync(path.join(root, '.github/workflows'))) {
+    const configuration = yaml.load(fs.readFileSync(path.join(root, '.github/workflows', file), 'utf8'));
+    for (const job of Object.values(configuration.jobs)) for (const step of job.steps || []) {
+      if (step.with?.script) expect(() => new AsyncFunction('require', 'github', 'context', 'core', step.with.script)).not.toThrow();
+    }
+  }
+  const review = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/governance-run.yml'), 'utf8'));
+  expect(review.jobs.review.permissions).toEqual({ contents: 'read' });
+  expect(review.jobs.review.steps.find(s => s.uses?.startsWith('openai/codex-action')).with['permission-profile']).toBe(':read-only');
+  expect(review.jobs.publish.steps[0].with.ref).toContain('github.event.repository.default_branch');
 });

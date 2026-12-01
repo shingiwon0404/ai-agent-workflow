@@ -1,0 +1,113 @@
+name: Validate and review one PR
+concurrency:
+  group: review-pr-${{ inputs.pull_number }}
+  cancel-in-progress: false
+on:
+  workflow_call:
+    inputs:
+      pull_number:
+        required: true
+        type: string
+      expected_sha:
+        required: true
+        type: string
+      trusted_ref:
+        description: Empty uses default branch; explicit SHA is for the initial maintenance bootstrap.
+        default: ''
+        type: string
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      statuses: write
+      checks: read
+    outputs:
+      run_ai: ${{ steps.prepare.outputs.run_ai }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.trusted_ref || github.event.repository.default_branch }}
+          persist-credentials: false
+      - id: prepare
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea
+        env:
+          PR_NUMBER: ${{ inputs.pull_number }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        with:
+          script: |
+            await require('./automation/pr-governance.cjs').prepare({github, context, core,
+              number: process.env.PR_NUMBER, expectedSha: process.env.EXPECTED_SHA,
+              directory: `${process.env.RUNNER_TEMP}/review-input`});
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: steps.prepare.outputs.run_ai == 'true'
+        with:
+          name: review-input-${{ inputs.pull_number }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/review-input/
+          retention-days: 7
+          if-no-files-found: error
+  review:
+    needs: prepare
+    if: needs.prepare.outputs.run_ai == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: review-input-${{ inputs.pull_number }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/review-input
+      - uses: openai/codex-action@306c6a196a99dcc6582530c396a19d2672d5e9ec
+        with:
+          prompt-file: ${{ runner.temp }}/review-input/prompt.txt
+          working-directory: ${{ runner.temp }}/review-input
+          output-file: ${{ runner.temp }}/review-verdict.json
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          permission-profile: ':read-only'
+          codex-args: '["--skip-git-repo-check"]'
+          allow-bots: true
+          output-schema: |
+            {"type":"object","properties":{"approved":{"type":"boolean"},"summary":{"type":"string"},"findings":{"type":"array","items":{"type":"object","properties":{"file":{"type":"string"},"line":{"type":"integer"},"severity":{"type":"string","enum":["critical","high","medium","low"]},"reason":{"type":"string"}},"required":["file","line","severity","reason"],"additionalProperties":false}}},"required":["approved","summary","findings"],"additionalProperties":false}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: review-verdict-${{ inputs.pull_number }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/review-verdict.json
+          retention-days: 7
+          if-no-files-found: error
+  publish:
+    needs: [prepare, review]
+    if: always() && needs.prepare.outputs.run_ai == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      statuses: write
+      checks: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.trusted_ref || github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: review-input-${{ inputs.pull_number }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/review-input
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: needs.review.result == 'success'
+        with:
+          name: review-verdict-${{ inputs.pull_number }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/review-result
+      - uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea
+        env:
+          REVIEW_RESULT: ${{ needs.review.result }}
+        with:
+          script: |
+            const fs = require('node:fs');
+            const snapshot = JSON.parse(fs.readFileSync(`${process.env.RUNNER_TEMP}/review-input/snapshot.json`, 'utf8'));
+            const failure = process.env.REVIEW_RESULT !== 'success' ? `Review job ${process.env.REVIEW_RESULT}; retry governance.` : undefined;
+            const verdict = failure ? undefined : JSON.parse(fs.readFileSync(`${process.env.RUNNER_TEMP}/review-result/review-verdict.json`, 'utf8'));
+            await require('./automation/pr-governance.cjs').finalize({github, context, snapshot, verdict, failure});

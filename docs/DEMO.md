@@ -17,3 +17,10 @@
 | 사람의 개입 지점 | OpenAI 비밀값 등록, 초기 PR 리뷰·병합, 미리 생성한 이슈 #3의 수동 실행, 최종 PR 리뷰·병합 |
 
 GitHub의 봇 PR 이벤트 검사 중 일부는 별도의 실행 승인을 요구할 수 있다. 위 독립 CI는 워크플로가 별도로 실행한 검사 결과다.
+
+## 최신 설계/구현 분리 실행 — 2026-12-01
+
+- #12 → PR #15: 설계 5ff8048 → 구현 c297b89 → [자동 실행 46538088506](https://github.com/shingiwon0404/ai-agent-workflow/actions/runs/46538088506) → 독립 CI success → 사람 승인 → 09:17:57 KST main 병합.
+- #16 → PR #17: 신규 이슈 이벤트에서 [46560967487](https://github.com/shingiwon0404/ai-agent-workflow/actions/runs/46560967487) success. 이슈 생성 11:25:33 → PR 생성 11:28:45 KST, 3분 12초. 자동 실행 생성부터는 3분 8초.
+- PR #17의 독립 CI 46561363750은 성공했고 pull_request 실행은 action_required였다. 이번 #18은 dispatch와 별도 필수 이슈 검사로 이 경로를 보완한다.
+- 기존 단일 실행의 2분 5초와 현재 분리 실행의 시간을 동일한 측정값으로 취급하지 않는다.

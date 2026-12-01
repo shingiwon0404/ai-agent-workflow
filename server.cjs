@@ -8,12 +8,19 @@ const files = {
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/tasks.js': ['tasks.js', 'text/javascript; charset=utf-8'],
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
+  '/presentation.html': ['presentation.html', 'text/html; charset=utf-8'],
 };
 const port = Number(process.env.PORT || 3000);
+const basePath = (process.env.BASE_PATH || '').replace(/\/$/, '');
 
 http.createServer((request, response) => {
   const pathname = new URL(request.url, 'http://localhost').pathname;
-  const file = files[pathname];
+  if (basePath && pathname === basePath) {
+    response.writeHead(308, { Location: `${basePath}/` }).end();
+    return;
+  }
+  const localPath = basePath && pathname.startsWith(`${basePath}/`) ? pathname.slice(basePath.length) : pathname;
+  const file = files[localPath];
   if (request.method !== 'GET' || !file) {
     response.writeHead(404).end('Not found');
     return;

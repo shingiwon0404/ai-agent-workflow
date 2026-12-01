@@ -1,5 +1,7 @@
 # 이슈 #10 보완 결과
 
+> 후속 상태: PR #11/#14는 main에 반영됐고 #12/#15의 설계·구현·테스트·사람 승인·병합이 완료됐다. 아래 2026-11-30 기록은 당시 결과다. 최신 보완은 [이번 구현 결과](IMPLEMENTATION_RESULTS.md)를 참고한다.
+
 작업: [GitHub 이슈 #10](https://github.com/shingiwon0404/ai-agent-workflow/issues/10)
 
 브랜치: `maintenance/issue-10-hardening`
