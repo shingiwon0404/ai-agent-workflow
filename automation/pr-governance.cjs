@@ -37,12 +37,12 @@ function assertDesignOrder(commits, spec) {
   const implementation = commits.findIndex(commit => commit.files.some(file => !docOnly(file.filename)));
   const designs = commits.map((commit, index) => ({ commit, index })).filter(({ commit }) => commit.files.some(file => file.filename === spec && file.status !== 'removed'));
   if (!designs.length) throw new Error(`No design commit for ${spec} in this PR.`);
-  if (implementation !== -1 && designs[0].index >= implementation) throw new Error('Issue specs must precede the first implementation.');
-  for (const { commit, index } of designs) {
+  for (const { commit } of designs) {
     if (!commit.files.every(file => docOnly(file.filename))) {
       throw new Error('Issue specs must be committed in a docs-only commit before implementation.');
     }
   }
+  if (implementation !== -1 && designs[0].index >= implementation) throw new Error('Issue specs must precede the first implementation.');
 }
 
 async function validateSpecFirst({ github, context, pull, numbers }) {
