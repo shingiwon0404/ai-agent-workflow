@@ -1,0 +1,54 @@
+name: Automatic PR review
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, edited, ready_for_review, converted_to_draft]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  issues:
+    types: [edited, closed, reopened]
+  schedule:
+    - cron: '17,47 * * * *'
+  workflow_dispatch:
+    inputs:
+      pull_number:
+        required: true
+        type: string
+      expected_sha:
+        required: true
+        type: string
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+  statuses: write
+  checks: read
+  actions: read
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.discover.outputs.targets }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - id: discover
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea
+        with:
+          script: |
+            if(context.eventName==='workflow_dispatch'&&context.ref!==`refs/heads/${context.payload.repository.default_branch}`) throw new Error('Dispatch review from the default branch.');
+            await require('./automation/review.cjs').discover({github,context,core});
+  validate:
+    needs: discover
+    if: needs.discover.outputs.targets != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.discover.outputs.targets) }}
+    uses: ./.github/workflows/review-one.yml
+    with:
+      number: ${{ format('{0}', matrix.target.number) }}
+      sha: ${{ matrix.target.sha }}
+    secrets: inherit

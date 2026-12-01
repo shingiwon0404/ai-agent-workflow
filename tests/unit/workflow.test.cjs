@@ -23,7 +23,7 @@ afterEach(() => {
 
 test('both workflow files parse and all inline GitHub scripts compile', () => {
   const ci = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8'));
-  for (const configuration of [workflow, ci]) for (const job of Object.values(configuration.jobs)) for (const step of job.steps) {
+  for (const configuration of [workflow, ci]) for (const job of Object.values(configuration.jobs)) for (const step of job.steps || []) {
     if (step.with?.script) expect(() => new AsyncFunction('require', 'github', 'context', 'core', step.with.script)).not.toThrow();
   }
   const steps = workflow.jobs.design.steps;
@@ -34,9 +34,24 @@ test('both workflow files parse and all inline GitHub scripts compile', () => {
   expect(workflow.jobs.implement.steps.some(s => s.with?.['prompt-file']?.includes('issue-design/issue-prompt.txt'))).toBe(true);
 });
 
+test('automatic review privileges run only trusted code and the reviewer is read-only', () => {
+  for (const file of fs.readdirSync(path.join(root, '.github/workflows'))) {
+    const configuration = yaml.load(fs.readFileSync(path.join(root, '.github/workflows', file), 'utf8'));
+    for (const job of Object.values(configuration.jobs)) for (const step of job.steps || []) if (step.with?.script) expect(() => new AsyncFunction('require', 'github', 'context', 'core', step.with.script)).not.toThrow();
+  }
+  const review = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/review-one.yml'), 'utf8'));
+  expect(review.jobs.review.permissions).toEqual({ contents: 'read' });
+  expect(review.jobs.review.steps.find(s => s.uses?.startsWith('openai/codex-action')).with['permission-profile']).toBe(':read-only');
+  for (const name of ['prepare', 'publish']) expect(review.jobs[name].steps[0].with.ref).toBe('${{ github.event.repository.default_branch }}');
+  const trigger = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/pr-review.yml'), 'utf8'));
+  expect(trigger.on.pull_request_target.types).toContain('edited');
+  expect(trigger.on.workflow_run.workflows).toContain('CI');
+  expect(trigger.on.pull_request_review).toBeUndefined();
+});
+
 test('irreversible drop-sudo permits only one Codex invocation in each fresh job', () => {
   for (const job of Object.values(workflow.jobs)) {
-    const calls = job.steps.filter(step => step.uses?.startsWith('openai/codex-action@'));
+    const calls = (job.steps || []).filter(step => step.uses?.startsWith('openai/codex-action@'));
     expect(calls.length).toBeLessThanOrEqual(1);
     for (const call of calls) {
       expect(call.with['permission-profile']).toBe(call.with['working-directory']?.includes('release-review') ? ':read-only' : ':workspace');

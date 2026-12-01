@@ -13,6 +13,10 @@ module.exports = async ({ github, context, core }) => {
     core.notice('Only open issues are processed.');
     return;
   }
+  if (/^Agent:\s*manual\s*$/im.test(issue.body || '') || issue.labels?.some(l=>l.name==='agent:manual')) {
+    core.notice('Manual maintenance/documentation issue; no coding-agent run.');
+    return;
+  }
   async function permission(username) {
     try {
       return (await github.rest.repos.getCollaboratorPermissionLevel({ owner, repo, username })).data.permission;
