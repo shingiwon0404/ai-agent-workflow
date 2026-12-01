@@ -108,5 +108,6 @@ test('all workflows compile and privileged review jobs use trusted code', () => 
   const review = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/governance-run.yml'), 'utf8'));
   expect(review.jobs.review.permissions).toEqual({ contents: 'read' });
   expect(review.jobs.review.steps.find(s => s.uses?.startsWith('openai/codex-action')).with['permission-profile']).toBe(':read-only');
+  expect(review.jobs.review.steps.find(s => s.uses?.startsWith('openai/codex-action')).with['codex-args'] || '').not.toContain('--skip-git-repo-check');
   expect(review.jobs.publish.steps[0].with.ref).toContain('github.event.repository.default_branch');
 });
