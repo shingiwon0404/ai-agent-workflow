@@ -86,7 +86,7 @@ async function validate({ github, context, number, sha }) {
 
 function reportsPassed(unit, e2e) {
   const assertions = unit?.testResults?.flatMap(s => s.assertionResults || []) || [];
-  return unit?.success === true && unit.numTotalTests >= 49 && unit.numPassedTests === unit.numTotalTests && unit.numFailedTests === 0 && assertions.length >= 49 && assertions.every(a => a.status === 'passed') && assertions.some(a => a.numPassingAsserts > 0) && e2e?.stats?.expected >= 12 && e2e.stats.unexpected === 0;
+  return unit?.success === true && unit.numTotalTests >= 49 && unit.numPassedTests === unit.numTotalTests && unit.numFailedTests === 0 && assertions.length >= 49 && assertions.every(a => a.status === 'passed') && e2e?.stats?.expected >= 12 && e2e.stats.unexpected === 0;
 }
 
 async function testEvidence(github, context, pull, allowChanges) {
@@ -97,8 +97,11 @@ async function testEvidence(github, context, pull, allowChanges) {
   }
   const workflow = (await github.rest.actions.getWorkflow({ ...context.repo, workflow_id: 'ci.yml' })).data;
   const runs = await github.paginate(github.rest.actions.listWorkflowRuns, { ...context.repo, workflow_id: workflow.id, head_sha: pull.head.sha, per_page: 100 });
-  for (const run of runs) {
-    if (run.head_sha !== pull.head.sha || run.workflow_id !== workflow.id || run.conclusion !== 'success' || !run.path.startsWith('.github/workflows/ci.yml')) continue;
+  const matching = runs.filter(r => r.head_sha === pull.head.sha && r.workflow_id === workflow.id && r.path.startsWith('.github/workflows/ci.yml'))
+    .sort((a,b) => Date.parse(b.updated_at || b.created_at || 0) - Date.parse(a.updated_at || a.created_at || 0) || b.id-a.id);
+  const latest = matching[0];
+  if (!latest || latest.conclusion !== 'success') return null;
+  for (const run of [latest]) {
     const { data } = await github.rest.actions.listWorkflowRunArtifacts({ ...context.repo, run_id: run.id, per_page: 100 });
     const unit = data.artifacts.find(a => a.name === `unit-report-${run.id}` && !a.expired);
     const e2e = data.artifacts.find(a => a.name === `e2e-report-${run.id}` && !a.expired);
@@ -135,7 +138,7 @@ async function status(github, context, sha, name, state, description, target) {
 
 async function cached(github, context, pull, identity) {
   const entries = await github.paginate(github.rest.repos.listCommitStatusesForRef, { ...context.repo, ref: pull.head.sha, per_page: 100 });
-  const prior = entries.find(s => s.context === 'Review gate' && s.state === 'success' && s.creator?.login === 'github-actions[bot]' && s.description === `AI:${identity}`);
+  const prior = entries.find(s => s.context === 'Review gate' && s.creator?.login === 'github-actions[bot]' && [`AI:${identity}`,`Rejected:${identity}`].includes(s.description));
   const id = prior?.target_url?.match(/\/actions\/runs\/(\d+)$/)?.[1];
   if (!id) return null;
   try {
@@ -145,7 +148,7 @@ async function cached(github, context, pull, identity) {
     if (!artifact) return null;
     const snapshot = await artifactJSON(github, context, artifact, 'snapshot.json');
     const verdict = await artifactJSON(github, context, artifact, 'verdict.json');
-    if (snapshot.identity === identity && snapshot.number === pull.number && snapshot.sha === pull.head.sha && validVerdict(verdict).approved) return prior.target_url;
+    if (snapshot.identity === identity && snapshot.number === pull.number && snapshot.sha === pull.head.sha) return { target:prior.target_url, verdict:validVerdict(verdict) };
   } catch (e) { if ([404, 410].includes(e.status)) return null; throw e; }
   return null;
 }
@@ -171,9 +174,8 @@ async function prepare({ github, context, core, number, sha, directory }) {
   if (review.requested) { await status(github, context, sha, 'Review gate', 'failure', 'Current reviewer requested changes.'); return; }
   const evidence = await testEvidence(github, context, pull, review.owner);
   if (pull.draft || !evidence) { await status(github, context, sha, 'Review gate', 'pending', 'Waiting for ready PR and real Unit/E2E reports.'); return; }
-  if (review.owner) { await status(github, context, sha, 'Review gate', 'success', `Owner:${identity}`); return; }
-  const prior = await cached(github, context, pull, identity);
-  if (prior) { await status(github, context, sha, 'Review gate', 'success', `AI:${identity}`, prior); return; }
+  const prior = context.payload.inputs?.force === 'true' ? null : await cached(github, context, pull, identity);
+  if (prior) { await status(github, context, sha, 'Review gate', prior.verdict.approved?'success':'failure', `${prior.verdict.approved?'AI':'Rejected'}:${identity}`, prior.target); return; }
   await status(github, context, sha, 'Review gate', 'pending', `Reviewing:${identity}`);
   const diff = (await github.rest.repos.compareCommits({ ...context.repo, base: pull.base.sha, head: sha, mediaType: { format: 'diff' } })).data;
   if (typeof diff !== 'string' || Buffer.byteLength(diff) > 400000) throw new Error('Split an oversized review diff.');
@@ -195,7 +197,7 @@ async function publish({ github, context, snapshot, verdict, failure }) {
   const evidence = await testEvidence(github, context, current.pull, review.owner);
   if (failure || review.requested || !evidence) { await status(github, context, snapshot.sha, 'Review gate', 'failure', failure || 'Review/test prerequisites changed.'); return; }
   verdict = validVerdict(verdict);
-  await status(github, context, snapshot.sha, 'Review gate', verdict.approved ? 'success' : 'failure', verdict.approved ? `AI:${snapshot.identity}` : 'Independent reviewer requested changes.');
+  await status(github, context, snapshot.sha, 'Review gate', verdict.approved ? 'success' : 'failure', `${verdict.approved?'AI':'Rejected'}:${snapshot.identity}`);
   const marker = '<!-- automatic-pr-review -->';
   const body = `${marker}\n## Independent PR review\n\nHead: ${snapshot.sha}\nBase: ${snapshot.base}\n\n${verdict.approved ? 'Approved' : 'Changes required'}: ${verdict.summary}\n\n${JSON.stringify(verdict.findings)}\n\nUnit ${evidence.unit}; E2E ${evidence.e2e}. ${evidence.run}\n\nNative owner approval is still required.\n${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
   const comments = await github.paginate(github.rest.issues.listComments, { ...context.repo, issue_number: snapshot.number, per_page: 100 });

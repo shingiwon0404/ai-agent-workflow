@@ -17,6 +17,11 @@ on:
       expected_sha:
         required: true
         type: string
+      force:
+        description: Re-review unchanged metadata instead of reusing a valid verdict.
+        required: false
+        default: false
+        type: boolean
 permissions:
   contents: read
   issues: write

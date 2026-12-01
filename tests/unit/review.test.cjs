@@ -34,9 +34,11 @@ test('ZIP reader reads a named JSON without extracting arbitrary files', () => {
   expect(() => readZipJson(Buffer.from('broken'), 'unit-results.json')).toThrow('Invalid');
 });
 
-test('successful metadata does not replace executed test assertions and real browser tests', () => {
+test('real executed case results are required without relying on Circus assertion-count fields', () => {
   expect(reportsPassed(unitReport(), e2eReport())).toBe(true);
   const empty = unitReport(); empty.testResults[0].assertionResults.forEach(a => { a.numPassingAsserts = 0; });
+  expect(reportsPassed(empty, e2eReport())).toBe(true);
+  empty.testResults[0].assertionResults=[];
   expect(reportsPassed(empty, e2eReport())).toBe(false);
   expect(reportsPassed(unitReport(), { stats: { expected: 0, unexpected: 0, skipped: 12 } })).toBe(false);
   const failed = unitReport(); failed.numFailedTests = 1;
@@ -106,4 +108,12 @@ test('formal CI identity and uploaded reports are both required for the test gat
   await expect(testEvidence(github, context, pull, false)).resolves.toEqual({ run: 'ci-run', unit: 49, e2e: 12 });
   rest.actions.listWorkflowRunArtifacts.mockResolvedValue({ data: { artifacts: [] } });
   await expect(testEvidence(github, context, pull, false)).resolves.toBeNull();
+});
+
+test('a newer failed official run cannot reuse old successful CI reports', async () => {
+  const rest={repos:{getContent:jest.fn().mockResolvedValue({data:{sha:'canonical'}})},actions:{getWorkflow:jest.fn().mockResolvedValue({data:{id:9}}),listWorkflowRuns:jest.fn(),listWorkflowRunArtifacts:jest.fn()}};
+  const runs=[{id:8,workflow_id:9,head_sha:'head',conclusion:'failure',path:'.github/workflows/ci.yml',updated_at:'2026-12-02T00:00:00Z'},{id:7,workflow_id:9,head_sha:'head',conclusion:'success',path:'.github/workflows/ci.yml',updated_at:'2026-12-01T00:00:00Z'}];
+  const github={rest,paginate:jest.fn().mockResolvedValue(runs)};
+  await expect(testEvidence(github,context,pull,false)).resolves.toBeNull();
+  expect(rest.actions.listWorkflowRunArtifacts).not.toHaveBeenCalled();
 });
