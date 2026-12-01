@@ -66,6 +66,9 @@ test('candidate code runs only in the read-only trusted harness job before the A
   expect(script).toContain('merge-base --is-ancestor "$BASE" "$SHA"');
   expect(script).toContain('sudo -u harness env -i');
   expect(script).toContain('npm ci --ignore-scripts');
+  // Candidate dependency configuration is only consumed inside the unprivileged boundary.
+  expect(script).toMatch(/cd "\$RUN\/candidate" && timeout 900 sudo -u harness env -i .* npm ci --ignore-scripts/);
+  expect(script).not.toMatch(/candidate.*as_root npm/);
   expect(script).toContain('--config "$RUN/config/jest.config.cjs"');
   // The Playwright reporting process loads only trusted code; the candidate app is a separate unprivileged server.
   expect(script).toMatch(/E2E=\$\(run e2e as_trusted env "HARNESS_APP=\$RUN\/candidate" HARNESS_EXTERNAL_SERVER=1/);

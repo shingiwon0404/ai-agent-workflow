@@ -92,10 +92,12 @@ async function validate({ github, context, number, sha }) {
 // Unit dependencies come from the candidate lockfile and the official CI definition from the candidate
 // branch; changing either needs owner approval at this head.
 async function toolingChanged(github, context, pull) {
-  for (const file of ['package.json', 'package-lock.json', '.github/workflows/ci.yml']) {
-    const base = (await github.rest.repos.getContent({ ...context.repo, path: file, ref: context.payload.repository.default_branch })).data;
-    const head = (await github.rest.repos.getContent({ ...context.repo, path: file, ref: pull.head.sha })).data;
-    if (base.sha !== head.sha) return true;
+  const blob = async (path, ref) => {
+    try { return (await github.rest.repos.getContent({ ...context.repo, path, ref })).data.sha; }
+    catch (e) { if (e.status === 404) return null; throw e; }
+  };
+  for (const file of ['package.json', 'package-lock.json', '.npmrc', '.github/workflows/ci.yml']) {
+    if (await blob(file, context.payload.repository.default_branch) !== await blob(file, pull.head.sha)) return true;
   }
   return false;
 }

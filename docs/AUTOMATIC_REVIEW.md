@@ -5,7 +5,7 @@
 ## 검사와 권한
 
 - 열린 작업 이슈, 현재 요구사항 해시, Goal/인수조건/설계/Unit·E2E 계획과 실제 선행 설계 커밋을 검증한다. 이전 설계 버전도 리뷰 데이터에 제공하며 업무 타당성은 독립 리뷰어와 소유자가 판단한다.
-- 리뷰 판정의 테스트 증거는 PR CI artifact가 아니라 리뷰 실행 안의 격리된 신뢰 하니스(`automation/test-harness.sh`)에서 만든다. 하니스 스크립트·Jest/Playwright 설정·증거 판정 코드는 기본 브랜치에서 가져오고, 후보 코드는 `--ignore-scripts`로 root가 설치한 읽기 전용 의존성 위에서 환경변수를 비운 비특권 `harness` 사용자로만 실행한다. 이 잡은 읽기 토큰만 받고 secret과 캐시를 쓰지 않는다. 보고서는 후보 사용자가 쓸 수 없는 러너 디렉터리로 stdout을 받아 정확히 하나의 JSON일 때만 인정한다.
+- 리뷰 판정의 테스트 증거는 PR CI artifact가 아니라 리뷰 실행 안의 격리된 신뢰 하니스(`automation/test-harness.sh`)에서 만든다. 하니스 스크립트·Jest/Playwright 설정·증거 판정 코드는 기본 브랜치에서 가져오고, 후보 의존성은 후보의 package 파일·`.npmrc`를 쓰므로 비특권 `harness` 사용자가 `--ignore-scripts`로 설치한 뒤 root 소유 읽기 전용으로 고정하고, 후보 코드는 환경변수를 비운 `harness` 사용자로만 실행한다. 이 잡은 읽기 토큰만 받고 secret과 캐시를 쓰지 않는다. 보고서는 후보 사용자가 쓸 수 없는 러너 디렉터리로 stdout을 받아 정확히 하나의 JSON일 때만 인정한다.
 - 하니스는 현재 main tip을 포함한 정확한 HEAD 트리만 테스트하고 증거에 head/base SHA를 기록한다. main이 앞서 있으면 브랜치 업데이트 전까지 리뷰하지 않는다. main의 기존 테스트 목록을 기준선으로 실행해, 기존 Unit/E2E 케이스가 모두 실행·통과해야 한다. 기존 테스트 제거·이름 변경이나 package.json/package-lock.json 변경은 현재 HEAD를 검토한 소유자의 사람 승인이 필요하다. Jest Circus의 numPassingAsserts 값에는 의존하지 않으며 assertion 내용은 독립 리뷰가 검토한다.
 - 쓰기 권한의 검사·게시 잡은 기본 브랜치만 체크아웃한다. 별도 Codex 잡은 하니스 테스트가 통과한 뒤 inert diff/spec 데이터와 읽기 권한만 받는다. 소유자 Git 인증은 Actions에 저장하지 않는다.
 - review identity는 PR 번호·HEAD·현재 main tip·본문·요구사항 해시로 만든다. main에 push되면 모든 열린 PR을 다시 평가한다. 다른 identity로 기록된 성공 상태는 이후 검사 전에 먼저 pending으로 무효화하고, 검사·게시 중 오류가 나면 Review gate를 failure로 남긴다. 판정 게시 전에 PR 본문·SHA/base·열린 이슈·요구사항·하니스 증거와 변경 요청을 다시 확인한다.

@@ -40,7 +40,13 @@ sudo cp "$TRUSTED/automation/harness/jest.config.cjs" "$TRUSTED/automation/harne
 sudo chown -R harness:harness "$SCRATCH"
 
 as_root() { sudo env "PATH=$PATH" "$@"; }
-for tree in candidate trusted; do (cd "$RUN/$tree" && as_root npm ci --ignore-scripts --no-audit --no-fund >&2); done
+# Trusted dependencies are installed as root. Candidate dependencies (candidate package files and
+# .npmrc) are installed inside the isolation boundary as the harness user, then frozen as root-owned.
+(cd "$RUN/trusted" && as_root npm ci --ignore-scripts --no-audit --no-fund >&2)
+sudo chown -R harness:harness "$RUN/candidate"
+(cd "$RUN/candidate" && timeout 900 sudo -u harness env -i "PATH=$PATH" "HOME=$SCRATCH" "TMPDIR=$SCRATCH/tmp" npm ci --ignore-scripts --no-audit --no-fund >&2)
+sudo pkill -9 -u harness || true
+sudo chown -R root:root "$RUN/candidate"
 
 # Browsers and their OS packages come from the trusted Playwright as root.
 BROWSERS=$RUN/browsers

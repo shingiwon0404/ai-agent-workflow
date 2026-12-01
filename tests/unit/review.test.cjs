@@ -276,3 +276,16 @@ test('publication fails closed for missing evidence and for a changed base', asy
   await publish({ github, context, snapshot, verdict, evidence: { ...evidence(), sha: 'head' } });
   expect(github.rest.repos.createCommitStatus).toHaveBeenLastCalledWith(expect.objectContaining({ state: 'failure', description: 'Review metadata/base/requirements changed.' }));
 });
+
+test('dependency configuration including a new .npmrc counts as a tooling change', async () => {
+  const { toolingChanged } = require('../../automation/review.cjs');
+  const files = { main: { 'package.json': 'p', 'package-lock.json': 'l', '.github/workflows/ci.yml': 'c' }, head: { 'package.json': 'p', 'package-lock.json': 'l', '.github/workflows/ci.yml': 'c' } };
+  const github = { rest: { repos: { getContent: jest.fn(async ({ path, ref }) => {
+    const sha = files[ref === 'main' ? 'main' : 'head'][path];
+    if (!sha) throw Object.assign(new Error('Not Found'), { status: 404 });
+    return { data: { sha } };
+  }) } } };
+  await expect(toolingChanged(github, context, pull)).resolves.toBe(false);
+  files.head['.npmrc'] = 'registry';
+  await expect(toolingChanged(github, context, pull)).resolves.toBe(true);
+});
