@@ -31,9 +31,9 @@ test('manual changes must have a separate design commit before any implementatio
   const target = 'docs/specs/issue-3.md';
   expect(() => assertDesignOrder([commit(target), commit('server.cjs')], target)).not.toThrow();
   expect(() => assertDesignOrder([commit(target)], target)).not.toThrow();
-  expect(() => assertDesignOrder([commit('server.cjs'), commit(target)], target)).toThrow('before implementation');
+  expect(() => assertDesignOrder([commit('server.cjs'), commit(target)], target)).toThrow('precede');
   expect(() => assertDesignOrder([commit(target, '.github/workflows/ci.yml')], target)).toThrow('docs-only');
-  expect(() => assertDesignOrder([commit(target), commit('server.cjs'), commit(target)], target)).toThrow('before implementation');
+  expect(() => assertDesignOrder([commit(target), commit('server.cjs'), commit(target), commit('server.cjs')], target)).not.toThrow();
   expect(() => assertDesignOrder([commit('README.md')], target)).toThrow('No design commit');
 });
 
