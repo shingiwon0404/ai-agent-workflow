@@ -45,9 +45,13 @@
     return tasks.filter((task) => task.id !== id);
   }
 
+  function removeCompletedTasks(tasks) {
+    return tasks.filter((task) => task.completed !== true);
+  }
+
   function countRemainingTasks(tasks) {
     return tasks.reduce((count, task) => count + (task.completed === true ? 0 : 1), 0);
   }
 
-  return { parseTasks, readTasks, addTask, toggleTask, removeTask, countRemainingTasks };
+  return { parseTasks, readTasks, addTask, toggleTask, removeTask, removeCompletedTasks, countRemainingTasks };
 });

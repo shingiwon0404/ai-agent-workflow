@@ -2,6 +2,7 @@ const storageKey = 'small-steps.tasks.v1';
 const form = document.querySelector('#task-form');
 const input = document.querySelector('#task-title');
 const list = document.querySelector('#task-list');
+const removeCompleted = document.querySelector('#remove-completed');
 const count = document.querySelector('#task-count');
 const remainingCount = document.querySelector('#remaining-count');
 const empty = document.querySelector('#empty-state');
@@ -51,8 +52,10 @@ function saveTasks() {
   }
 }
 
-function renderRemainingCount() {
-  remainingCount.textContent = `남은 일 ${TaskLogic.countRemainingTasks(tasks)}개`;
+function renderTaskProgress() {
+  const remaining = TaskLogic.countRemainingTasks(tasks);
+  remainingCount.textContent = `남은 일 ${remaining}개`;
+  removeCompleted.disabled = remaining === tasks.length;
 }
 
 function render() {
@@ -70,7 +73,7 @@ function render() {
       tasks = TaskLogic.toggleTask(tasks, task.id);
       message.textContent = recoveryNotice;
       saveTasks();
-      renderRemainingCount();
+      renderTaskProgress();
     });
     const title = document.createElement('span');
     title.className = 'task-title';
@@ -91,9 +94,16 @@ function render() {
     list.append(item);
   }
   count.textContent = `${tasks.length}개`;
-  renderRemainingCount();
+  renderTaskProgress();
   empty.hidden = tasks.length > 0;
 }
+
+removeCompleted.addEventListener('click', () => {
+  tasks = TaskLogic.removeCompletedTasks(tasks);
+  saveTasks();
+  input.focus();
+  render();
+});
 
 form.addEventListener('submit', (event) => {
   event.preventDefault();

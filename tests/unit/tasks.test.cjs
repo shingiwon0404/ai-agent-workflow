@@ -1,4 +1,4 @@
-const { addTask, removeTask, readTasks, parseTasks, toggleTask, countRemainingTasks } = require('../../public/tasks.js');
+const { addTask, removeTask, removeCompletedTasks, readTasks, parseTasks, toggleTask, countRemainingTasks } = require('../../public/tasks.js');
 
 test('adds a trimmed task without mutating the old list', () => {
   const original = [];
@@ -69,4 +69,30 @@ test('excludes only boolean true without changing the input list', () => {
 
   expect(countRemainingTasks(tasks)).toBe(3);
   expect(tasks).toEqual(original);
+});
+
+test('removes only completed tasks while preserving survivor order and input', () => {
+  const tasks = Object.freeze([
+    Object.freeze({ id: 'a', title: 'A', completed: true }),
+    Object.freeze({ id: 'b', title: 'B', completed: false }),
+    Object.freeze({ id: 'c', title: 'C', completed: true }),
+    Object.freeze({ id: 'd', title: 'D', completed: 'true' }),
+  ]);
+
+  expect(removeCompletedTasks(tasks)).toEqual([tasks[1], tasks[3]]);
+});
+
+test('returns a new array for empty, fully completed and fully incomplete lists', () => {
+  const incomplete = readTasks('[{"id":"legacy","title":"이전 할 일"}]');
+  expect(incomplete).toEqual([{ id: 'legacy', title: '이전 할 일', completed: false }]);
+
+  for (const [tasks, expected] of [
+    [[], []],
+    [[{ completed: true }, { completed: true }], []],
+    [incomplete, incomplete],
+  ]) {
+    const result = removeCompletedTasks(tasks);
+    expect(result).toEqual(expected);
+    expect(result).not.toBe(tasks);
+  }
 });

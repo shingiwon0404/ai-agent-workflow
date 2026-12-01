@@ -26,6 +26,10 @@ h2 { font-size: 21px; margin: 9px 0 0; letter-spacing: -.05em; }
 .task-form button:hover { background: #235c41; }
 .task-form button span { margin-left: 12px; }
 .message { margin: 8px 0 0; color: #aa5c43; font-size: 13px; min-height: 1em; }
+.remove-completed { display: block; margin: 8px 0 8px auto; max-width: 100%; border: 1px solid #e4ebe1; border-radius: 10px; background: #f8faf6; color: #954537; padding: 8px 12px; font-size: 13px; }
+.remove-completed:enabled:hover { background: #f9efeb; }
+.remove-completed:focus-visible { outline: 2px solid #954537; outline-offset: 3px; }
+.remove-completed:disabled { color: #68796d; cursor: default; }
 .task-list { list-style: none; padding: 0; margin: 0; }
 .task { display: flex; align-items: center; gap: 13px; min-height: 62px; border-bottom: 1px solid #eff2ec; }
 .task-label { display: flex; align-items: center; gap: 13px; flex: 1; min-width: 0; cursor: pointer; }

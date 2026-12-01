@@ -98,6 +98,12 @@ test('warns on failed writes while keeping memory tasks usable', async ({ page }
   await page.getByRole('checkbox', { name: '저장 실패 작업' }).check();
   await expect(page.locator('#remaining-count')).toHaveText('남은 일 0개');
   await expect(page.getByRole('status')).toContainText('저장하지 못');
+
+  const clear = page.getByRole('button', { name: '완료한 일 삭제' });
+  await clear.click();
+  await expect(page.getByText('아직 적어둔 일이 없어요.')).toBeVisible();
+  await expect(clear).toBeDisabled();
+  await expect(page.getByRole('status')).toContainText('저장하지 못');
 });
 
 test('keeps the backup and original when the recovered list write fails', async ({ page }) => {
@@ -129,6 +135,7 @@ test('accepts 100 characters and keeps a 375px mobile screen within its width', 
   await page.getByRole('button', { name: /추가/ }).click();
   await expect(page.locator('#task-count')).toHaveText('1개');
   await expect(page.locator('#remaining-count')).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole('button', { name: '완료한 일 삭제' })).toBeInViewport({ ratio: 1 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
@@ -212,4 +219,74 @@ test('updates total and remaining counts across edits and reload', async ({ page
   await expectCounts(1, 1);
   await page.getByRole('button', { name: '두 번째 할 일 삭제' }).click();
   await expectCounts(0, 0);
+});
+
+test('clears completed tasks, persists the result and returns keyboard focus to the input', async ({ page }) => {
+  await page.goto('/');
+  const clear = page.getByRole('button', { name: '완료한 일 삭제' });
+  const input = page.getByLabel('새 할 일');
+  const total = page.locator('#task-count');
+  const remaining = page.locator('#remaining-count');
+  const empty = page.getByText('아직 적어둔 일이 없어요.');
+  const checkboxes = page.getByRole('checkbox');
+
+  await expect(clear).toBeVisible();
+  await expect(clear).toBeDisabled();
+  for (const title of ['장보기', '메일 보내기', '산책하기']) {
+    await input.fill(title);
+    await page.getByRole('button', { name: /추가/ }).click();
+  }
+  await expect(clear).toBeDisabled();
+
+  const groceries = page.getByRole('checkbox', { name: '장보기' });
+  await groceries.check();
+  await expect(clear).toBeEnabled();
+  await groceries.uncheck();
+  await expect(clear).toBeDisabled();
+  await groceries.check();
+  await page.getByRole('checkbox', { name: '산책하기' }).check();
+  await clear.click();
+
+  const mail = page.getByRole('checkbox', { name: '메일 보내기' });
+  for (let visit = 0; visit < 2; visit++) {
+    await expect(checkboxes).toHaveCount(1);
+    await expect(mail).not.toBeChecked();
+    await expect(total).toHaveText('1개');
+    await expect(remaining).toHaveText('남은 일 1개');
+    await expect(clear).toBeDisabled();
+    if (visit === 0) await page.reload();
+  }
+
+  await mail.check();
+  await page.getByRole('button', { name: /추가/ }).focus();
+  await page.keyboard.press('Tab');
+  await expect(clear).toBeFocused();
+  await expect(clear).toHaveCSS('outline-style', 'solid');
+  await page.keyboard.press('Space');
+  await expect(input).toBeFocused();
+
+  for (let visit = 0; visit < 2; visit++) {
+    await expect(empty).toBeVisible();
+    await expect(checkboxes).toHaveCount(0);
+    await expect(total).toHaveText('0개');
+    await expect(remaining).toHaveText('남은 일 0개');
+    await expect(clear).toBeDisabled();
+    if (visit === 0) await page.reload();
+  }
+  expect(await page.evaluate(() => localStorage.getItem('small-steps.tasks.v1'))).toBe('[]');
+});
+
+test('enables bulk deletion for stored completed tasks and disables it after individual deletion', async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(() => localStorage.setItem('small-steps.tasks.v1', JSON.stringify([
+    { id: 'done', title: '완료한 작업', completed: true },
+    { id: 'open', title: '남은 작업', completed: false },
+  ])));
+  await page.reload();
+
+  const clear = page.getByRole('button', { name: '완료한 일 삭제' });
+  await expect(clear).toBeEnabled();
+  await page.getByRole('button', { name: '완료한 작업 삭제' }).click();
+  await expect(clear).toBeDisabled();
+  await expect(page.getByRole('checkbox', { name: '남은 작업' })).not.toBeChecked();
 });
