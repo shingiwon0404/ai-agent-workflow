@@ -1,5 +1,5 @@
 const zlib = require('node:zlib');
-const { issueNumbers, assertSpec, validVerdict, status, validate, cached, discover, prepare, publish } = require('../../automation/review.cjs');
+const { issueNumbers, assertSpec, validVerdict, status, validate, cached, discover, prepare, publish, ciState, trustedReviewRun } = require('../../automation/review.cjs');
 const { evaluate, unitTests, e2eTests, strictJSON } = require('../../automation/harness-evidence.cjs');
 const { readZipJson } = require('../../automation/artifact-json.cjs');
 const { fingerprint } = require('../../automation/issue-state.cjs');
@@ -14,6 +14,21 @@ function zip(name, value) {
   const central = Buffer.alloc(46); central.writeUInt32LE(0x02014b50); central.writeUInt16LE(8, 10); central.writeUInt32LE(data.length, 20); central.writeUInt32LE(text.length, 24); central.writeUInt16LE(file.length, 28);
   const end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50); end.writeUInt16LE(1, 10); end.writeUInt32LE(46 + file.length, 12); end.writeUInt32LE(30 + file.length + data.length, 16);
   return Buffer.concat([local, file, data, central, file, end]);
+}
+
+function zipMany(entries) {
+  const locals = [], centrals = [];
+  let offset = 0;
+  for (const [name, value] of Object.entries(entries)) {
+    const text = Buffer.from(JSON.stringify(value)), data = zlib.deflateRawSync(text), file = Buffer.from(name);
+    const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50); local.writeUInt16LE(8, 8); local.writeUInt32LE(data.length, 18); local.writeUInt32LE(text.length, 22); local.writeUInt16LE(file.length, 26);
+    const central = Buffer.alloc(46); central.writeUInt32LE(0x02014b50); central.writeUInt16LE(8, 10); central.writeUInt32LE(data.length, 20); central.writeUInt32LE(text.length, 24); central.writeUInt16LE(file.length, 28); central.writeUInt32LE(offset, 42);
+    locals.push(local, file, data); centrals.push(central, file);
+    offset += 30 + file.length + data.length;
+  }
+  const directory = Buffer.concat(centrals), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50); end.writeUInt16LE(Object.keys(entries).length, 10); end.writeUInt32LE(directory.length, 12); end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, directory, end]);
 }
 
 const SHA = 'a'.repeat(40), BASE = 'b'.repeat(40);
@@ -133,8 +148,76 @@ function gateGithub(gate) {
   github.rest.repos.getCombinedStatusForRef = jest.fn().mockResolvedValue({ data: { statuses: gate ? [gate] : [] } });
   github.rest.repos.createCommitStatus = jest.fn();
   github.rest.pulls.listReviews = jest.fn();
+  github.rest.checks = { listForRef: jest.fn() };
   return github;
 }
+
+const check = (name, conclusion, id = 1) => ({ id, name, status: conclusion ? 'completed' : 'in_progress', conclusion, app: { slug: 'github-actions' } });
+
+test('mandatory official Unit/E2E CI must be complete and successful', async () => {
+  const github = { rest: { checks: { listForRef: jest.fn() } }, paginate: jest.fn() };
+  github.paginate.mockResolvedValue([check('Unit tests', 'success'), check('E2E tests', 'success')]);
+  await expect(ciState(github, context, 'head')).resolves.toBe('success');
+  github.paginate.mockResolvedValue([check('Unit tests', 'success'), check('E2E tests', null)]);
+  await expect(ciState(github, context, 'head')).resolves.toBe('pending');
+  github.paginate.mockResolvedValue([check('Unit tests', 'success')]);
+  await expect(ciState(github, context, 'head')).resolves.toBe('pending');
+  github.paginate.mockResolvedValue([check('Unit tests', 'success', 1), check('Unit tests', 'failure', 2), check('E2E tests', 'success')]);
+  await expect(ciState(github, context, 'head')).resolves.toBe('failure');
+  github.paginate.mockResolvedValue([{ ...check('Unit tests', 'success'), app: { slug: 'other-app' } }, check('E2E tests', 'success')]);
+  await expect(ciState(github, context, 'head')).resolves.toBe('pending');
+});
+
+test('only default-branch review workflow runs can supply a cached verdict', async () => {
+  const repo = { full_name: 'team/app' };
+  const ok = { repository: repo, path: '.github/workflows/pr-review.yml', event: 'pull_request_target', head_branch: 'feature' };
+  expect(trustedReviewRun(ok, context)).toBe(true);
+  expect(trustedReviewRun({ ...ok, path: '.github/workflows/ci.yml' }, context)).toBe(false);
+  expect(trustedReviewRun({ ...ok, event: 'pull_request' }, context)).toBe(false);
+  expect(trustedReviewRun({ ...ok, event: 'push' }, context)).toBe(false);
+  expect(trustedReviewRun({ ...ok, event: 'push', head_branch: 'main' }, context)).toBe(true);
+  expect(trustedReviewRun({ ...ok, path: '.github/workflows/issue-agent.yml', event: 'workflow_dispatch', head_branch: 'maintenance/x' }, context)).toBe(false);
+  expect(trustedReviewRun({ ...ok, repository: { full_name: 'fork/app' } }, context)).toBe(false);
+  const artifacts = [{ id: 10, name: 'pr-review-4-7-1', expired: false }];
+  const github = { rest: { repos: { listCommitStatusesForRef: jest.fn() }, actions: {
+    getWorkflowRun: jest.fn().mockResolvedValue({ data: { id: 7, run_attempt: 1, ...ok, path: '.github/workflows/ci.yml' } }),
+    listWorkflowRunArtifacts: jest.fn().mockResolvedValue({ data: { artifacts } }), downloadArtifact: jest.fn() } },
+    paginate: jest.fn().mockResolvedValue([{ context: 'Review gate', state: 'success', creator: { login: 'github-actions[bot]' }, description: 'AI:identity', target_url: 'https://github.com/team/app/actions/runs/7' }]) };
+  await expect(cached(github, context, pull, 'identity', { base: BASE })).resolves.toBeNull();
+  expect(github.rest.actions.downloadArtifact).not.toHaveBeenCalled();
+  github.rest.actions.getWorkflowRun.mockResolvedValue({ data: { id: 7, run_attempt: 1, ...ok } });
+  await expect(cached(github, context, pull, 'identity', { base: BASE })).resolves.toBeNull();
+  expect(github.rest.actions.downloadArtifact).not.toHaveBeenCalled();
+});
+
+test('a reused verdict also requires that run’s passing harness evidence for the same head/base', async () => {
+  const verdict = { approved: true, summary: 'Requirements, implementation and assertions match with no blocking defect.', findings: [] };
+  const run = { id: 7, run_attempt: 1, repository: { full_name: 'team/app' }, path: '.github/workflows/pr-review.yml', event: 'schedule' };
+  const files = { 10: { 'snapshot.json': { identity: 'identity', number: 4, sha: 'head', base: BASE }, 'verdict.json': verdict }, 11: { 'evidence.json': { ...evidence(), sha: 'head' } } };
+  const github = { rest: { repos: { listCommitStatusesForRef: jest.fn() }, actions: {
+    getWorkflowRun: jest.fn().mockResolvedValue({ data: run }),
+    listWorkflowRunArtifacts: jest.fn().mockResolvedValue({ data: { artifacts: [{ id: 10, name: 'pr-review-4-7-1', expired: false }, { id: 11, name: 'pr-tests-4-7-1', expired: false }] } }),
+    downloadArtifact: jest.fn(async ({ artifact_id }) => ({ status: 200, data: zipMany(files[artifact_id]) })) } },
+    paginate: jest.fn().mockResolvedValue([{ context: 'Review gate', state: 'success', creator: { login: 'github-actions[bot]' }, description: 'AI:identity', target_url: 'https://github.com/team/app/actions/runs/7' }]) };
+  await expect(cached(github, context, pull, 'identity', { base: BASE })).resolves.toMatchObject({ verdict: { approved: true } });
+  files[11]['evidence.json'].unit.exitCode = 1;
+  await expect(cached(github, context, pull, 'identity', { base: BASE })).resolves.toBeNull();
+  files[11]['evidence.json'].unit.exitCode = 0;
+  await expect(cached(github, context, pull, 'identity', { base: 'c'.repeat(40) })).resolves.toBeNull();
+});
+
+test('review waits for, and fails on, mandatory CI before running the harness or AI review', async () => {
+  const github = gateGithub();
+  const core = { setOutput: jest.fn() };
+  let checks = [check('Unit tests', 'success'), check('E2E tests', null)];
+  github.paginate.mockImplementation(async method => method === github.rest.pulls.listReviews ? [] : method === github.rest.checks.listForRef ? checks : [{ sha: 'design' }, { sha: 'code' }]);
+  await prepare({ github, context, core, number: 4, sha: 'head', directory: 'unused' });
+  expect(core.setOutput).not.toHaveBeenCalled();
+  expect(github.rest.repos.createCommitStatus).toHaveBeenLastCalledWith(expect.objectContaining({ context: 'Review gate', state: 'pending', description: 'Waiting for mandatory Unit/E2E CI.' }));
+  checks = [check('Unit tests', 'success'), check('E2E tests', 'failure')];
+  await prepare({ github, context, core, number: 4, sha: 'head', directory: 'unused' });
+  expect(github.rest.repos.createCommitStatus).toHaveBeenLastCalledWith(expect.objectContaining({ context: 'Review gate', state: 'failure', description: 'Mandatory Unit/E2E CI failed.' }));
+});
 
 test('a stale success is invalidated before fallible checks and errors leave a blocking status', async () => {
   const github = gateGithub({ context: 'Review gate', state: 'success', description: 'AI:old-identity', creator: { login: 'github-actions[bot]' } });

@@ -126,21 +126,48 @@ async function status(github, context, sha, name, state, description, target) {
   await github.rest.repos.createCommitStatus({ ...context.repo, sha, context: name, state, description, target_url: target || `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}` });
 }
 
-async function cached(github, context, pull, identity) {
+// Only the trusted review workflows may supply a cached verdict. Their definitions always come from the
+// default branch: event-triggered runs use the default-branch file, push/dispatch runs must be on it.
+const REVIEW_WORKFLOWS = ['.github/workflows/pr-review.yml', '.github/workflows/issue-agent.yml'];
+function trustedReviewRun(run, context) {
+  const main = context.payload.repository.default_branch;
+  if (run.repository?.full_name !== `${context.repo.owner}/${context.repo.repo}` || !REVIEW_WORKFLOWS.some(file => run.path === file || run.path?.startsWith(`${file}@`))) return false;
+  if (['pull_request_target', 'schedule', 'workflow_run', 'issues'].includes(run.event)) return true;
+  return ['push', 'workflow_dispatch'].includes(run.event) && run.head_branch === main;
+}
+
+async function cached(github, context, pull, identity, { base, ownerApproved } = {}) {
   const entries = await github.paginate(github.rest.repos.listCommitStatusesForRef, { ...context.repo, ref: pull.head.sha, per_page: 100 });
-  const prior = entries.find(s => s.context === 'Review gate' && s.creator?.login === 'github-actions[bot]' && [`AI:${identity}`,`Rejected:${identity}`].includes(s.description));
+  const prior = entries.find(s => s.context === 'Review gate' && s.creator?.login === 'github-actions[bot]' && [`AI:${identity}`, `Rejected:${identity}`].includes(s.description));
   const id = prior?.target_url?.match(/\/actions\/runs\/(\d+)$/)?.[1];
   if (!id) return null;
   try {
     const run = (await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: Number(id) })).data;
+    if (!trustedReviewRun(run, context)) return null;
     const { data } = await github.rest.actions.listWorkflowRunArtifacts({ ...context.repo, run_id: run.id, per_page: 100 });
-    const artifact = data.artifacts.find(a => a.name === `pr-review-${pull.number}-${run.id}-${run.run_attempt}` && !a.expired);
-    if (!artifact) return null;
+    const find = prefix => data.artifacts.find(a => a.name === `${prefix}-${pull.number}-${run.id}-${run.run_attempt}` && !a.expired);
+    const artifact = find('pr-review'), tests = find('pr-tests');
+    if (!artifact || !tests) return null;
     const snapshot = await artifactJSON(github, context, artifact, 'snapshot.json');
     const verdict = await artifactJSON(github, context, artifact, 'verdict.json');
-    if (snapshot.identity === identity && snapshot.number === pull.number && snapshot.sha === pull.head.sha) return { target:prior.target_url, verdict:validVerdict(verdict) };
+    if (snapshot.identity !== identity || snapshot.number !== pull.number || snapshot.sha !== pull.head.sha || snapshot.base !== base) return null;
+    // The cached verdict is reusable only together with that run's own passing harness evidence.
+    const evidence = await artifactJSON(github, context, tests, 'evidence.json');
+    if (!evaluateEvidence(evidence, { sha: pull.head.sha, base, ownerApproved }).ok) return null;
+    return { target: prior.target_url, verdict: validVerdict(verdict) };
   } catch (e) { if ([404, 410].includes(e.status)) return null; throw e; }
-  return null;
+}
+
+// Mandatory official CI (latest Unit/E2E check runs from GitHub Actions) must also have passed.
+async function ciState(github, context, sha) {
+  const runs = await github.paginate(github.rest.checks.listForRef, { ...context.repo, ref: sha, filter: 'latest', per_page: 100 });
+  let state = 'success';
+  for (const name of ['Unit tests', 'E2E tests']) {
+    const latest = runs.filter(r => r.name === name && r.app?.slug === 'github-actions').sort((a, b) => b.id - a.id)[0];
+    if (latest?.status === 'completed' && latest.conclusion !== 'success') return 'failure';
+    if (latest?.status !== 'completed') state = 'pending';
+  }
+  return state;
 }
 
 function validVerdict(value) {
@@ -168,8 +195,11 @@ async function prepare({ github, context, core, number, sha, directory }) {
     const review = await reviews(github, context, pull);
     if (review.requested) { await status(github, context, sha, 'Review gate', 'failure', 'Current reviewer requested changes.'); return; }
     if (pull.draft) { await status(github, context, sha, 'Review gate', 'pending', 'Waiting for a ready PR.'); return; }
+    const ci = await ciState(github, context, sha);
+    if (ci === 'failure') { await status(github, context, sha, 'Review gate', 'failure', 'Mandatory Unit/E2E CI failed.'); return; }
+    if (ci !== 'success') { await status(github, context, sha, 'Review gate', 'pending', 'Waiting for mandatory Unit/E2E CI.'); return; }
     if (!review.owner && await toolingChanged(github, context, pull)) { await status(github, context, sha, 'Review gate', 'pending', 'Dependency changes need owner approval at this head.'); return; }
-    const prior = context.payload.inputs?.force === 'true' ? null : await cached(github, context, pull, identity);
+    const prior = context.payload.inputs?.force === 'true' ? null : await cached(github, context, pull, identity, { base, ownerApproved: review.owner });
     if (prior) { await status(github, context, sha, 'Review gate', prior.verdict.approved ? 'success' : 'failure', `${prior.verdict.approved ? 'AI' : 'Rejected'}:${identity}`, prior.target); return; }
     // No valid cached verdict (none, changed identity or expired artifacts): run fresh harness tests and review.
     await status(github, context, sha, 'Review gate', 'pending', `Reviewing:${identity}`);
@@ -197,7 +227,9 @@ async function publish({ github, context, snapshot, verdict, evidence, failure }
     if (current.identity !== snapshot.identity || current.base !== snapshot.base) { await status(github, context, snapshot.sha, 'Review gate', 'failure', 'Review metadata/base/requirements changed.'); return; }
     const review = await reviews(github, context, current.pull);
     const tests = evidence ? evaluateEvidence(evidence, { sha: snapshot.sha, base: snapshot.base, ownerApproved: review.owner }) : { ok: false, reason: 'Trusted harness produced no evidence.' };
-    if (failure || review.requested || !tests.ok) { await status(github, context, snapshot.sha, 'Review gate', 'failure', failure || (review.requested ? 'Current reviewer requested changes.' : tests.reason)); return; }
+    const ci = await ciState(github, context, snapshot.sha);
+    const blocked = failure || (review.requested ? 'Current reviewer requested changes.' : !tests.ok ? tests.reason : ci !== 'success' ? `Mandatory Unit/E2E CI is ${ci === 'failure' ? 'failing' : 'not complete'}.` : null);
+    if (blocked) { await status(github, context, snapshot.sha, 'Review gate', 'failure', blocked); return; }
     verdict = validVerdict(verdict);
     await status(github, context, snapshot.sha, 'Review gate', verdict.approved ? 'success' : 'failure', `${verdict.approved ? 'AI' : 'Rejected'}:${snapshot.identity}`);
     const marker = '<!-- automatic-pr-review -->';
@@ -214,4 +246,4 @@ async function publish({ github, context, snapshot, verdict, evidence, failure }
   }
 }
 
-module.exports = { discover, prepare, publish, validate, issueNumbers, assertSpec, toolingChanged, status, cached, validVerdict };
+module.exports = { discover, prepare, publish, validate, issueNumbers, assertSpec, toolingChanged, status, cached, ciState, trustedReviewRun, validVerdict };
