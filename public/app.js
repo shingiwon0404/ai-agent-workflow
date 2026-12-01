@@ -3,6 +3,7 @@ const form = document.querySelector('#task-form');
 const input = document.querySelector('#task-title');
 const list = document.querySelector('#task-list');
 const count = document.querySelector('#task-count');
+const remainingCount = document.querySelector('#remaining-count');
 const empty = document.querySelector('#empty-state');
 const message = document.querySelector('#message');
 let tasks;
@@ -50,6 +51,10 @@ function saveTasks() {
   }
 }
 
+function renderRemainingCount() {
+  remainingCount.textContent = `남은 일 ${TaskLogic.countRemainingTasks(tasks)}개`;
+}
+
 function render() {
   list.replaceChildren();
   for (const task of tasks) {
@@ -65,6 +70,7 @@ function render() {
       tasks = TaskLogic.toggleTask(tasks, task.id);
       message.textContent = recoveryNotice;
       saveTasks();
+      renderRemainingCount();
     });
     const title = document.createElement('span');
     title.className = 'task-title';
@@ -85,6 +91,7 @@ function render() {
     list.append(item);
   }
   count.textContent = `${tasks.length}개`;
+  renderRemainingCount();
   empty.hidden = tasks.length > 0;
 }
 

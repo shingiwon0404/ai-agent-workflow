@@ -1,4 +1,4 @@
-const { addTask, removeTask, readTasks, parseTasks, toggleTask } = require('../../public/tasks.js');
+const { addTask, removeTask, readTasks, parseTasks, toggleTask, countRemainingTasks } = require('../../public/tasks.js');
 
 test('adds a trimmed task without mutating the old list', () => {
   const original = [];
@@ -56,4 +56,17 @@ test('only a stored boolean true marks a task complete', () => {
   expect(readTasks(JSON.stringify(tasks))).toEqual(
     tasks.map((task, index) => ({ ...task, completed: index === 2 })),
   );
+});
+
+test('returns zero remaining tasks for empty and fully completed lists', () => {
+  expect(countRemainingTasks([])).toBe(0);
+  expect(countRemainingTasks([{ completed: true }, { completed: true }])).toBe(0);
+});
+
+test('excludes only boolean true without changing the input list', () => {
+  const tasks = [{ completed: true }, { completed: false }, {}, { completed: 'true' }];
+  const original = tasks.map(task => ({ ...task }));
+
+  expect(countRemainingTasks(tasks)).toBe(3);
+  expect(tasks).toEqual(original);
 });
