@@ -1,5 +1,5 @@
 const { resolvePull, issueNumbers } = require('../../automation/pr-policy.cjs');
-const { assertSpec, assertDesignOrder, validateVerdict, reviewState, testsPassed, finalize } = require('../../automation/pr-governance.cjs');
+const { assertSpec, assertDesignOrder, validateSpecFirst, validateVerdict, reviewState, testsPassed, finalize } = require('../../automation/pr-governance.cjs');
 const { fingerprint } = require('../../automation/issue-state.cjs');
 const { createHash } = require('node:crypto');
 const context = { repo: { owner: 'team', repo: 'app' }, payload: { repository: { default_branch: 'main' } }, serverUrl: 'https://github.com', runId: 42 };
@@ -54,12 +54,33 @@ test('current-head collaborator approval is required and change requests block a
   await expect(reviewState({ github, context, pull })).resolves.toEqual({ approved: false, changesRequested: true });
 });
 
-test('the reviewer waits for real GitHub Actions Unit and E2E checks', async () => {
-  const checks = ['Unit tests', 'E2E tests'].map(name => ({ name, conclusion: 'success', app: { slug: 'github-actions' } }));
-  const github = { rest: { checks: { listForRef: jest.fn() } }, paginate: jest.fn().mockResolvedValue(checks) };
+test('the reviewer binds check results to canonical CI code, workflow runs and actual test jobs', async () => {
+  const checks = ['Unit tests', 'E2E tests'].map((name, index) => ({ name, url: `check-${index}`, conclusion: 'success', app: { slug: 'github-actions' } }));
+  const runs = [{ id: 7, workflow_id: 9, head_sha: pull.head.sha, path: '.github/workflows/ci.yml', event: 'pull_request', conclusion: 'success' }];
+  const jobs = checks.map((check, index) => ({ name: check.name, check_run_url: check.url, conclusion: 'success', steps: [{ name: index ? 'Run npm run test:e2e' : 'Run npm test -- --coverage', conclusion: 'success' }] }));
+  const rest = { checks: { listForRef: jest.fn() }, repos: { getContent: jest.fn().mockResolvedValue({ data: { sha: 'canonical-ci' } }) }, actions: { getWorkflow: jest.fn().mockResolvedValue({ data: { id: 9 } }), listWorkflowRuns: jest.fn(), listJobsForWorkflowRun: jest.fn() } };
+  const github = { rest, paginate: jest.fn(async method => method === rest.checks.listForRef ? checks : method === rest.actions.listWorkflowRuns ? runs : jobs) };
   await expect(testsPassed({ github, context, sha: pull.head.sha })).resolves.toBe(true);
-  checks[1].conclusion = 'failure';
+  jobs[1].steps[0].name = 'Run echo success';
   await expect(testsPassed({ github, context, sha: pull.head.sha })).resolves.toBe(false);
+  jobs[1].steps[0].name = 'Run npm run test:e2e';
+  rest.repos.getContent.mockResolvedValueOnce({ data: { sha: 'canonical-ci' } }).mockResolvedValueOnce({ data: { sha: 'modified-ci' } });
+  await expect(testsPassed({ github, context, sha: pull.head.sha })).resolves.toBe(false);
+  runs[0].workflow_id = 99;
+  await expect(testsPassed({ github, context, sha: pull.head.sha })).resolves.toBe(false);
+});
+
+test('a placeholder before code cannot be replaced later to fake spec-first', async () => {
+  const issue = { state: 'open', title: 'Task', body: 'Real requirements' };
+  const current = spec.replace('b'.repeat(64), fingerprint(issue));
+  const rest = { pulls: { listCommits: jest.fn() }, issues: { get: jest.fn().mockResolvedValue({ data: issue }) }, repos: {
+    getCommit: jest.fn(async ({ ref }) => ({ data: ref === 'design' ? commit('docs/specs/issue-3.md') : commit('server.cjs') })),
+    getContent: jest.fn(async ({ ref }) => ({ data: { type: 'file', encoding: 'base64', content: Buffer.from(ref === 'design' ? '# Placeholder' : current).toString('base64') } })),
+  } };
+  const github = { rest, paginate: jest.fn().mockResolvedValue([{ sha: 'design' }, { sha: 'implementation' }]) };
+  await expect(validateSpecFirst({ github, context, pull, numbers: [3] })).rejects.toThrow('SHA-256');
+  rest.repos.getContent.mockImplementation(async () => ({ data: { type: 'file', encoding: 'base64', content: Buffer.from(current).toString('base64') } }));
+  await expect(validateSpecFirst({ github, context, pull, numbers: [3] })).resolves.toEqual([expect.objectContaining({ number: 3 })]);
 });
 
 test('review publication rejects requirements edited while the reviewer was running', async () => {

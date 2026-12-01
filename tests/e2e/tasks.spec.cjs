@@ -3,7 +3,10 @@ const { test, expect } = require('@playwright/test');
 test('loads relative assets and home link under the repository subpath', async ({ page }) => {
   const failures = [];
   page.on('pageerror', error => failures.push(error.message));
+  const stylesheet = page.waitForResponse(response => response.url().endsWith('/styles.css'));
   await page.goto('./');
+  expect((await stylesheet).ok()).toBe(true);
+  await expect(page.locator('.board')).toHaveCSS('border-radius', '20px');
   await expect(page.locator('link[rel="stylesheet"]')).toHaveAttribute('href', './styles.css');
   await page.getByRole('link', { name: '한 걸음 홈' }).click();
   await expect(page.getByLabel('새 할 일')).toBeVisible();

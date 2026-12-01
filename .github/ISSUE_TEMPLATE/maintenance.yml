@@ -1,6 +1,7 @@
 name: Maintenance or documentation
 description: Changes to workflow policies, deployment, documentation, or presentation.
 title: "[Maintenance] "
+labels: ["agent:manual"]
 body:
   - type: markdown
     attributes:

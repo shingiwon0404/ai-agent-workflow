@@ -1,0 +1,125 @@
+name: Read-only initial policy review
+on:
+  workflow_call:
+    inputs:
+      pull_number:
+        required: true
+        type: string
+      expected_sha:
+        required: true
+        type: string
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      checks: read
+      actions: read
+      statuses: read
+    outputs:
+      ready: ${{ steps.inspect.outputs.run_ai }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.expected_sha }}
+          persist-credentials: false
+      - id: inspect
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea
+        env:
+          PR_NUMBER: ${{ inputs.pull_number }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        with:
+          script: |
+            // Candidate policy is evaluated with a READ-ONLY token. It cannot publish any status.
+            const fs = require('node:fs');
+            const records = [];
+            github.rest.repos.createCommitStatus = async record => { records.push(record); return {data: {}}; };
+            await require('./automation/pr-governance.cjs').prepare({github, context, core,
+              number: process.env.PR_NUMBER, expectedSha: process.env.EXPECTED_SHA, trustedRef: process.env.EXPECTED_SHA,
+              directory: `${process.env.RUNNER_TEMP}/bootstrap-input`});
+            fs.writeFileSync(`${process.env.RUNNER_TEMP}/bootstrap-input/status-records.json`, JSON.stringify(records));
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: steps.inspect.outputs.run_ai == 'true'
+        with:
+          name: bootstrap-input-${{ github.run_id }}
+          path: ${{ runner.temp }}/bootstrap-input/
+          retention-days: 7
+  review:
+    needs: inspect
+    if: needs.inspect.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: bootstrap-input-${{ github.run_id }}
+          path: ${{ runner.temp }}/bootstrap-input
+      - uses: openai/codex-action@306c6a196a99dcc6582530c396a19d2672d5e9ec
+        with:
+          prompt-file: ${{ runner.temp }}/bootstrap-input/prompt.txt
+          working-directory: ${{ runner.temp }}/bootstrap-input
+          output-file: ${{ runner.temp }}/bootstrap-verdict.json
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          permission-profile: ':read-only'
+          allow-bots: true
+          output-schema: |
+            {"type":"object","properties":{"approved":{"type":"boolean"},"summary":{"type":"string"},"findings":{"type":"array","items":{"type":"object","properties":{"file":{"type":"string"},"line":{"type":"integer"},"severity":{"type":"string","enum":["critical","high","medium","low"]},"reason":{"type":"string"}},"required":["file","line","severity","reason"],"additionalProperties":false}}},"required":["approved","summary","findings"],"additionalProperties":false}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: bootstrap-verdict-${{ github.run_id }}
+          path: ${{ runner.temp }}/bootstrap-verdict.json
+          retention-days: 7
+  publish:
+    needs: [inspect, review]
+    if: always() && needs.inspect.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+      statuses: write
+    steps:
+      # No checkout and no candidate-code execution in this privileged job.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: bootstrap-input-${{ github.run_id }}
+          path: ${{ runner.temp }}/bootstrap-input
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: needs.review.result == 'success'
+        with:
+          name: bootstrap-verdict-${{ github.run_id }}
+          path: ${{ runner.temp }}/bootstrap-result
+      - uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea
+        env:
+          REVIEW_RESULT: ${{ needs.review.result }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          PR_NUMBER: ${{ inputs.pull_number }}
+          BOOTSTRAP_SHA: ${{ vars.GOVERNANCE_BOOTSTRAP_SHA }}
+        with:
+          script: |
+            const fs = require('node:fs');
+            const crypto = require('node:crypto');
+            const snapshot = JSON.parse(fs.readFileSync(`${process.env.RUNNER_TEMP}/bootstrap-input/snapshot.json`, 'utf8'));
+            if (snapshot.number !== Number(process.env.PR_NUMBER) || snapshot.sha !== process.env.EXPECTED_SHA || snapshot.sha !== process.env.BOOTSTRAP_SHA) throw new Error('Bootstrap identity is not explicitly enabled.');
+            const {data: pull} = await github.rest.pulls.get({...context.repo, pull_number: snapshot.number});
+            if (pull.state !== 'open' || pull.head.sha !== snapshot.sha || pull.body !== snapshot.body) throw new Error('PR changed during bootstrap review.');
+            for (const spec of snapshot.specs) {
+              const {data: issue} = await github.rest.issues.get({...context.repo, issue_number: spec.number});
+              const hash = crypto.createHash('sha256').update(JSON.stringify([issue.title || '', issue.body || ''])).digest('hex');
+              if (issue.state !== 'open' || issue.pull_request || hash !== spec.fingerprint) throw new Error('Issue changed during bootstrap review.');
+            }
+            const records = JSON.parse(fs.readFileSync(`${process.env.RUNNER_TEMP}/bootstrap-input/status-records.json`, 'utf8'));
+            const verdict = process.env.REVIEW_RESULT === 'success' ? JSON.parse(fs.readFileSync(`${process.env.RUNNER_TEMP}/bootstrap-result/bootstrap-verdict.json`, 'utf8')) : {approved:false,summary:'Independent review job failed.',findings:[]};
+            const approved = verdict.approved === true && typeof verdict.summary === 'string' && verdict.summary.length >= 20 && Array.isArray(verdict.findings) && !verdict.findings.some(f => ['high','critical'].includes(f.severity));
+            const url = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            for (const name of ['Issue linkage','Spec first']) {
+              const record = records.filter(r => r.context === name).at(-1);
+              if (record?.state !== 'success') throw new Error('Read-only inspection did not validate the prerequisite.');
+              await github.rest.repos.createCommitStatus({...context.repo,sha:snapshot.sha,context:name,state:'success',description:record.description,target_url:url});
+            }
+            await github.rest.repos.createCommitStatus({...context.repo,sha:snapshot.sha,context:'Review gate',state:approved?'success':'failure',description:approved?'Read-only bootstrap review approved exact configured SHA.':'Independent bootstrap reviewer requested changes.',target_url:url});
+            await github.rest.issues.createComment({...context.repo,issue_number:snapshot.number,body:`## Independent bootstrap review\n\nHead: ${snapshot.sha}\n\n${approved?'Approved':'Changes required'}: ${verdict.summary}\n\n${JSON.stringify(verdict.findings,null,2)}\n\n[Review run](${url})`});

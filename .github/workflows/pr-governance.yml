@@ -2,13 +2,13 @@ name: PR governance
 on:
   pull_request_target:
     types: [opened, reopened, synchronize, edited, ready_for_review, converted_to_draft]
-  pull_request_review:
-    types: [submitted, dismissed]
   issues:
     types: [edited, closed, reopened]
   workflow_run:
     workflows: [CI]
     types: [completed]
+  schedule:
+    - cron: '*/5 * * * *'
   workflow_dispatch:
     inputs:
       pull_number:
@@ -20,8 +20,9 @@ on:
 permissions:
   contents: read
   issues: write
-  pull-requests: read
+  pull-requests: write
   checks: read
+  actions: read
   statuses: write
 concurrency:
   group: governance-${{ github.event.pull_request.number || inputs.pull_number || github.event.workflow_run.head_branch || github.event.issue.number }}

@@ -110,4 +110,10 @@ test('all workflows compile and privileged review jobs use trusted code', () => 
   expect(review.jobs.review.steps.find(s => s.uses?.startsWith('openai/codex-action')).with['permission-profile']).toBe(':read-only');
   expect(review.jobs.review.steps.find(s => s.uses?.startsWith('openai/codex-action')).with['codex-args'] || '').not.toContain('--skip-git-repo-check');
   expect(review.jobs.publish.steps[0].with.ref).toContain('github.event.repository.default_branch');
+  const governance = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/pr-governance.yml'), 'utf8'));
+  expect(governance.on.pull_request_review).toBeUndefined();
+  const bootstrap = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/bootstrap-review.yml'), 'utf8'));
+  expect(bootstrap.jobs.inspect.permissions.statuses).toBe('read');
+  expect(bootstrap.jobs.publish.steps.some(s => s.uses?.startsWith('actions/checkout'))).toBe(false);
+  expect(bootstrap.jobs.publish.steps.find(s => s.with?.script).with.script).not.toContain("require('./automation/");
 });

@@ -438,17 +438,66 @@ jobs:
             const result = process.env.PR_URL ? `Pull request: ${process.env.PR_URL}` : 'Pull request creation failed; check the run logs and retry.';
             await require('./automation/comments.cjs').status(github, context, Number(process.env.ISSUE_NUMBER), `${result}\n\nUnit: ${process.env.UNIT_RESULT}; E2E: ${process.env.E2E_RESULT}; CI dispatch: ${process.env.DISPATCH_RESULT}. [Run](${url})`);
 
-  maintenance_review:
+  maintenance_route:
     if: github.event_name == 'workflow_dispatch' && inputs.maintenance_pr != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      bootstrap: ${{ steps.route.outputs.bootstrap }}
+      trusted_ref: ${{ steps.route.outputs.trusted_ref }}
+    steps:
+      - id: route
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea
+        env:
+          PR_NUMBER: ${{ inputs.maintenance_pr }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          BOOTSTRAP_SHA: ${{ vars.GOVERNANCE_BOOTSTRAP_SHA }}
+        with:
+          script: |
+            const {data: pull} = await github.rest.pulls.get({...context.repo, pull_number:Number(process.env.PR_NUMBER)});
+            if (pull.state !== 'open' || pull.head.sha !== process.env.EXPECTED_SHA) throw new Error('Exact open PR head is required.');
+            const base = context.payload.repository.default_branch;
+            const {data: branch} = await github.rest.repos.getBranch({...context.repo, branch:base});
+            let installed = true;
+            try { await github.rest.repos.getContent({...context.repo,path:'automation/pr-governance.cjs',ref:branch.commit.sha}); }
+            catch(error) { if(error.status === 404) installed = false; else throw error; }
+            if (installed) {
+              if (context.ref !== `refs/heads/${base}`) throw new Error('Installed policy must be dispatched from the default branch.');
+              core.setOutput('bootstrap','false'); core.setOutput('trusted_ref',branch.commit.sha);
+            } else {
+              if (pull.number !== 22 || pull.user.login !== context.repo.owner || pull.head.ref !== 'maintenance/issue-18-governance-pages' || context.sha !== pull.head.sha || context.sha !== process.env.BOOTSTRAP_SHA) throw new Error('Only the explicitly configured initial bootstrap SHA is allowed.');
+              core.setOutput('bootstrap','true');
+            }
+  maintenance_review:
+    needs: maintenance_route
+    if: needs.maintenance_route.outputs.bootstrap == 'false'
     permissions:
       contents: read
       issues: write
-      pull-requests: read
+      pull-requests: write
       checks: read
+      actions: read
       statuses: write
     uses: ./.github/workflows/governance-run.yml
     with:
       pull_number: ${{ inputs.maintenance_pr }}
       expected_sha: ${{ inputs.expected_sha }}
-      trusted_ref: ${{ github.sha }}
+      trusted_ref: ${{ needs.maintenance_route.outputs.trusted_ref }}
+    secrets: inherit
+  initial_bootstrap_review:
+    needs: maintenance_route
+    if: needs.maintenance_route.outputs.bootstrap == 'true'
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+      checks: read
+      actions: read
+      statuses: write
+    uses: ./.github/workflows/bootstrap-review.yml
+    with:
+      pull_number: ${{ inputs.maintenance_pr }}
+      expected_sha: ${{ inputs.expected_sha }}
     secrets: inherit
