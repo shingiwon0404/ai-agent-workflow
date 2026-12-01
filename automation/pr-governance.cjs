@@ -166,6 +166,10 @@ async function finalize({ github, context, snapshot, verdict, failure }) {
   const current = [];
   for (const spec of snapshot.specs) {
     const { data: issue } = await github.rest.issues.get({ ...context.repo, issue_number: spec.number });
+    if (issue.state !== 'open' || issue.pull_request) {
+      await setStatus(github, context, snapshot.sha, 'Review gate', 'failure', 'A linked work issue was closed or cancelled during review.');
+      throw new Error('Linked issue cancelled during review.');
+    }
     current.push(fingerprint(issue));
   }
   if (digest([pull.head.sha, pull.body, current]) !== snapshot.identity) {

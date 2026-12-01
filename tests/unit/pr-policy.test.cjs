@@ -17,3 +17,8 @@ test('PR references and unavailable issues are rejected', async () => {
   github.rest.issues.get.mockRejectedValue(new Error('Issue not found'));
   await expect(requireIssueLink({ github, context: context('Closes #10') })).rejects.toThrow('Issue not found');
 });
+
+test('closed or cancelled work cannot pass PR governance', async () => {
+  const github = { rest: { issues: { get: jest.fn().mockResolvedValue({ data: { state: 'closed' } }) } } };
+  await expect(requireIssueLink({ github, context: context('Closes #10') })).rejects.toThrow('closed or cancelled');
+});

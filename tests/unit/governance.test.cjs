@@ -63,7 +63,7 @@ test('the reviewer waits for real GitHub Actions Unit and E2E checks', async () 
 });
 
 test('review publication rejects requirements edited while the reviewer was running', async () => {
-  const original = { title: 'Task', body: 'Original requirement' };
+  const original = { title: 'Task', body: 'Original requirement', state: 'open' };
   const identity = createHash('sha256').update(JSON.stringify([pull.head.sha, pull.body, [fingerprint(original)]])).digest('hex');
   const github = { rest: { pulls: { get: jest.fn().mockResolvedValue({ data: pull }) }, issues: { get: jest.fn().mockResolvedValue({ data: { ...original, body: 'Changed' } }) }, repos: { createCommitStatus: jest.fn().mockResolvedValue({}) } } };
   const snapshot = { number: 4, sha: pull.head.sha, body: pull.body, identity, specs: [{ number: 3 }] };

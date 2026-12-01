@@ -22,6 +22,7 @@ async function requireIssueLink({ github, context, pull }) {
     if (!Number.isSafeInteger(number)) throw new Error('Invalid issue reference.');
     const { data: issue } = await github.rest.issues.get({ ...context.repo, issue_number: number });
     if (issue.pull_request) throw new Error(`#${number} is a PR, not a registered work issue.`);
+    if (issue.state !== 'open') throw new Error(`#${number} is closed or cancelled; register an open work issue.`);
   }
   return numbers;
 }
