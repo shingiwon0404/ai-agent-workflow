@@ -1,5 +1,5 @@
 const { resolvePull, issueNumbers } = require('../../automation/pr-policy.cjs');
-const { assertSpec, assertDesignOrder, validateSpecFirst, validateVerdict, reviewState, testsPassed, finalize } = require('../../automation/pr-governance.cjs');
+const { assertSpec, assertDesignOrder, validateSpecFirst, validateVerdict, reviewState, testsPassed, finalize, cachedProofAvailable } = require('../../automation/pr-governance.cjs');
 const { fingerprint } = require('../../automation/issue-state.cjs');
 const { createHash } = require('node:crypto');
 const context = { repo: { owner: 'team', repo: 'app' }, payload: { repository: { default_branch: 'main' } }, serverUrl: 'https://github.com', runId: 42 };
@@ -69,6 +69,21 @@ test('the reviewer binds check results to canonical CI code, workflow runs and a
   await expect(testsPassed({ github, context, sha: pull.head.sha })).resolves.toBe(false);
   runs[0].workflow_id = 99;
   await expect(testsPassed({ github, context, sha: pull.head.sha })).resolves.toBe(false);
+  runs[0].workflow_id = 9;
+  rest.repos.getContent.mockImplementation(async ({ ref }) => ({ data: { sha: ref === pull.head.sha ? 'modified-ci' : 'canonical-ci' } }));
+  await expect(testsPassed({ github, context, sha: pull.head.sha })).resolves.toBe(false);
+  await expect(testsPassed({ github, context, sha: pull.head.sha, allowWorkflowChange: true })).resolves.toBe(true);
+});
+
+test('expired or missing original verdict artifacts cannot keep an unchanged PR permanently cached', async () => {
+  const artifacts = [{ name: 'review-input-4-9-1', expired: false }, { name: 'review-verdict-4-9-1', expired: false }];
+  const github = { rest: { actions: { getWorkflowRun: jest.fn().mockResolvedValue({ data: { run_attempt: 1 } }), listWorkflowRunArtifacts: jest.fn().mockResolvedValue({ data: { artifacts } }) } } };
+  const arguments_ = { github, context, number: 4, status: { target_url: 'https://github.com/team/app/actions/runs/9' } };
+  await expect(cachedProofAvailable(arguments_)).resolves.toBe(true);
+  artifacts[1].expired = true;
+  await expect(cachedProofAvailable(arguments_)).resolves.toBe(false);
+  artifacts.pop();
+  await expect(cachedProofAvailable(arguments_)).resolves.toBe(false);
 });
 
 test('a placeholder before code cannot be replaced later to fake spec-first', async () => {

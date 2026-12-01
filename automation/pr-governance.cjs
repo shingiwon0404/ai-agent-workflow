@@ -98,11 +98,11 @@ async function reviewState({ github, context, pull }) {
   return { approved, changesRequested };
 }
 
-async function testsPassed({ github, context, sha, trustedRef = context.payload.repository.default_branch }) {
+async function testsPassed({ github, context, sha, trustedRef = context.payload.repository.default_branch, allowWorkflowChange = false }) {
   const path = '.github/workflows/ci.yml';
   const expected = (await github.rest.repos.getContent({ ...context.repo, path, ref: trustedRef })).data;
   const candidate = (await github.rest.repos.getContent({ ...context.repo, path, ref: sha })).data;
-  if (!expected.sha || expected.sha !== candidate.sha) return false;
+  if (!expected.sha || (!allowWorkflowChange && expected.sha !== candidate.sha)) return false;
   const checks = await github.paginate(github.rest.checks.listForRef, { ...context.repo, ref: sha, per_page: 100 });
   const workflow = (await github.rest.actions.getWorkflow({ ...context.repo, workflow_id: 'ci.yml' })).data;
   const runs = await github.paginate(github.rest.actions.listWorkflowRuns, { ...context.repo, workflow_id: workflow.id, head_sha: sha, per_page: 100 });
@@ -117,6 +117,17 @@ async function testsPassed({ github, context, sha, trustedRef = context.payload.
     if (valid) return true;
   }
   return false;
+}
+
+async function cachedProofAvailable({ github, context, status, number }) {
+  const id = Number(status.target_url?.match(/\/actions\/runs\/(\d+)$/)?.[1]);
+  if (!Number.isSafeInteger(id) || id < 1) return false;
+  try {
+    const { data: run } = await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: id });
+    const { data } = await github.rest.actions.listWorkflowRunArtifacts({ ...context.repo, run_id: id, per_page: 100 });
+    const suffix = `${number}-${id}-${run.run_attempt}`;
+    return ['review-input', 'review-verdict'].every(prefix => data.artifacts.some(a => a.name === `${prefix}-${suffix}` && !a.expired));
+  } catch (error) { if ([404, 410].includes(error.status)) return false; throw error; }
 }
 
 async function setStatus(github, context, sha, name, state, description) {
@@ -163,7 +174,7 @@ async function prepare({ github, context, core, number, expectedSha, directory, 
   const identity = digest([sha, baseSha, pull.body, specs.map(s => s.fingerprint)]);
   const statuses = await github.paginate(github.rest.repos.listCommitStatusesForRef, { ...context.repo, ref: sha, per_page: 100 });
   const prior = statuses.find(s => s.context === 'Review gate' && s.creator?.login === 'github-actions[bot]' && s.state === 'success' && s.description === `AI review: ${identity}`);
-  if (prior) {
+  if (prior && await cachedProofAvailable({ github, context, status: prior, number: pull.number })) {
     await setStatus(github, context, sha, 'Review gate', 'success', `AI review: ${identity}`);
     return;
   }
@@ -224,4 +235,4 @@ async function finalize({ github, context, snapshot, verdict, failure }) {
   else await github.rest.issues.createComment({ ...context.repo, issue_number: snapshot.number, body });
 }
 
-module.exports = { discover, prepare, finalize, assertSpec, assertDesignOrder, validateSpecFirst, validateVerdict, reviewState, testsPassed };
+module.exports = { discover, prepare, finalize, assertSpec, assertDesignOrder, validateSpecFirst, validateVerdict, reviewState, testsPassed, cachedProofAvailable };

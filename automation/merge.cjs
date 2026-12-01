@@ -115,7 +115,6 @@ async function merge({ api, github, owner, repo, number, expectedSha, approve = 
   try { await api('GET', `/contents/.github/CODEOWNERS?ref=${repository.default_branch}`); } catch (error) { if (error.status === 404) hasOwners = false; else throw error; }
   const bootstrap = !hasOwners && number === 22 && bootstrapSha === pull.head.sha;
   if (!hasOwners && !bootstrap) throw new Error('Default-branch CODEOWNERS is required.');
-  if (!await testsPassed({ github, context, sha: pull.head.sha, trustedRef: bootstrap ? bootstrapSha : repository.default_branch })) throw new Error('Canonical tested-commit evidence is missing.');
   const state = await reviewState({ github, context, pull });
   if (state.changesRequested) throw new Error('A current reviewer requested changes.');
   const reviews = await github.paginate(github.rest.pulls.listReviews, { ...context.repo, pull_number: number, per_page: 100 });
@@ -124,6 +123,7 @@ async function merge({ api, github, owner, repo, number, expectedSha, approve = 
   const currentIdentity = hash([pull.head.sha, pull.base.sha, pull.body, specs.map(s => s.fingerprint)]);
   const marker = ownerReview?.body?.match(/Metadata identity: ([a-f0-9]{64})/)?.[1];
   const ownerApproved = ownerReview?.state === 'APPROVED' && ownerReview.commit_id === pull.head.sha && (!agentApproval || marker === currentIdentity);
+  if (!await testsPassed({ github, context, sha: pull.head.sha, trustedRef: bootstrap ? bootstrapSha : repository.default_branch, allowWorkflowChange: ownerApproved && !agentApproval })) throw new Error('Canonical tested-commit evidence is missing.');
   const proof = await findProof(api, pull, specs, repository.default_branch, bootstrap ? bootstrapSha : undefined);
   if ((!ownerApproved || agentApproval) && !proof) throw new Error('No native owner approval or trusted independent-review artifact matches current metadata.');
   if (bootstrap && !reviews.some(r => r.user.login === 'github-actions[bot]' && r.state === 'APPROVED' && r.commit_id === pull.head.sha)) throw new Error('Initial independent agent approval is missing.');
