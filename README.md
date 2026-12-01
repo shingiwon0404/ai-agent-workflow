@@ -31,6 +31,8 @@ Codex는 `ai/issue-N` 브랜치에서 설계 전용 단계로 현재 실행의 `
 
 ## PR 정책과 배포
 
-필수 검사는 `Unit tests`, `E2E tests`, `Issue linkage`, `Spec first`, `Review gate`다. 모든 기능·버그·유지보수·문서 PR은 등록 이슈를 연결하고 `docs/specs/issue-N.md`를 코드보다 먼저 별도 커밋한다. 문서만 바꾸는 PR도 spec을 포함한다. 사람의 현재 HEAD 승인 또는 별도 읽기 전용 Codex 리뷰가 Review gate를 통과시킨다. 변경 요청 리뷰가 있으면 자동 리뷰가 대신 통과시키지 않는다.
+필수 검사는 `Unit tests`, `E2E tests`, `Issue linkage`, `Spec first`, `Review gate`다. 모든 PR은 등록 이슈와 선행 spec 커밋을 연결한다. 추가로 기본 브랜치 CODEOWNERS의 소유자 승인 1개가 필수다. main 갱신은 소유자 계정의 PR 병합으로만 제한한다.
+
+소유자는 GitHub에서 현재 변경을 리뷰하거나, 신뢰한 main 체크아웃에서 `node automation/merge.cjs shingiwon0404 ai-agent-workflow PR번호 SHA --approve`로 로컬 에이전트 검증·승인·병합을 수행한다. 이 명령은 독립 리뷰의 실제 실행·입력/판정 artifact와 현재 이슈/spec/테스트를 검증하고 병합 직전에 메타데이터를 다시 읽는다. 기존 Git 로그인만 사용하며 소유자 인증은 Actions에 저장하지 않는다. 에이전트 승인을 사람 리뷰로 표시하지 않는다.
 
 GitHub Pages는 보호된 main의 정확한 커밋을 Unit/E2E로 검사한 뒤 `public/`만 게시한다. 상대 경로와 `/ai-agent-workflow/` E2E로 저장소 하위 URL을 지원한다. `Project evidence`는 매일 09:00 KST, Pages 실행 후 또는 수동 실행 시 JSON/Markdown 증빙을 Actions artifact로 남긴다. [최종 프로젝트 범위](docs/FINAL_PROJECT.md)와 [이번 구현 결과](docs/IMPLEMENTATION_RESULTS.md)를 참고한다.

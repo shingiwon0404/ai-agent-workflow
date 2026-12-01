@@ -114,7 +114,16 @@ jobs:
             }
             const records = JSON.parse(fs.readFileSync(`${process.env.RUNNER_TEMP}/bootstrap-input/status-records.json`, 'utf8'));
             const verdict = process.env.REVIEW_RESULT === 'success' ? JSON.parse(fs.readFileSync(`${process.env.RUNNER_TEMP}/bootstrap-result/bootstrap-verdict.json`, 'utf8')) : {approved:false,summary:'Independent review job failed.',findings:[]};
-            const approved = verdict.approved === true && typeof verdict.summary === 'string' && verdict.summary.length >= 20 && Array.isArray(verdict.findings) && !verdict.findings.some(f => ['high','critical'].includes(f.severity));
+            const reviews = await github.paginate(github.rest.pulls.listReviews,{...context.repo,pull_number:snapshot.number,per_page:100});
+            const latest = new Map();
+            for (const review of reviews) if (review.user.login !== pull.user.login && ['APPROVED','CHANGES_REQUESTED','DISMISSED'].includes(review.state)) latest.set(review.user.login,review);
+            let changesRequested = false;
+            for (const review of latest.values()) {
+              if (review.state !== 'CHANGES_REQUESTED') continue;
+              const {data: permission} = await github.rest.repos.getCollaboratorPermissionLevel({...context.repo,username:review.user.login});
+              if (['write','maintain','admin'].includes(permission.permission)) changesRequested = true;
+            }
+            const approved = !changesRequested && verdict.approved === true && typeof verdict.summary === 'string' && verdict.summary.length >= 20 && Array.isArray(verdict.findings) && !verdict.findings.some(f => ['high','critical'].includes(f.severity));
             const url = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             for (const name of ['Issue linkage','Spec first']) {
               const record = records.filter(r => r.context === name).at(-1);
@@ -123,3 +132,4 @@ jobs:
             }
             await github.rest.repos.createCommitStatus({...context.repo,sha:snapshot.sha,context:'Review gate',state:approved?'success':'failure',description:approved?'Read-only bootstrap review approved exact configured SHA.':'Independent bootstrap reviewer requested changes.',target_url:url});
             await github.rest.issues.createComment({...context.repo,issue_number:snapshot.number,body:`## Independent bootstrap review\n\nHead: ${snapshot.sha}\n\n${approved?'Approved':'Changes required'}: ${verdict.summary}\n\n${JSON.stringify(verdict.findings,null,2)}\n\n[Review run](${url})`});
+            if (approved && pull.user.login !== 'github-actions[bot]') await github.rest.pulls.createReview({...context.repo,pull_number:snapshot.number,commit_id:snapshot.sha,event:'APPROVE',body:`Independent read-only AI bootstrap review approved this exact commit. ${url}\nThis is agent review, not a claim of human review. Future PRs require native default-branch code-owner approval.`});

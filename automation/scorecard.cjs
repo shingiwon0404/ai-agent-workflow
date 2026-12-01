@@ -19,7 +19,7 @@ function buildScorecard({ repository, issues, pulls, runs, pages, generatedAt })
       designLinks: linked.map(n => `https://github.com/${repository}/blob/${pull.head.sha}/docs/specs/issue-${n}.md`),
     };
   });
-  return { generatedAt, repository, pages, project: { name: '한 걸음', team: '미정', presenter: '미정', presentationDate: '미정', presentationDelivered: false }, issues: issues.map(i => ({ number: i.number, title: i.title, state: i.state, url: i.html_url, createdAt: i.created_at, closedAt: i.closed_at, assignees: (i.assignees || []).map(a => a.login) })), pulls: records, cost: 'unmeasured: billing data not available' };
+  return { generatedAt, repository, pages, deployments: runs.filter(r => r.name === 'Publish GitHub Pages').map(r => ({url:r.html_url, testedCommit:r.head_sha, conclusion:r.conclusion, createdAt:r.created_at, updatedAt:r.updated_at})), project: { name: '한 걸음', team: '미정', presenter: '미정', presentationDate: '미정', presentationDelivered: false }, issues: issues.map(i => ({ number: i.number, title: i.title, state: i.state, url: i.html_url, createdAt: i.created_at, closedAt: i.closed_at, assignees: (i.assignees || []).map(a => a.login) })), pulls: records, cost: 'unmeasured: billing data not available' };
 }
 
 function markdown(scorecard) {

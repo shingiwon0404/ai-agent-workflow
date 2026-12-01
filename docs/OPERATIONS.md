@@ -6,9 +6,9 @@
 2. 저장소 Settings → Secrets and variables → Actions에 OpenAI 인증값을 `OPENAI_API_KEY`로 등록한다. 값은 파일, 이슈 또는 채팅에 기록하지 않는다. OpenAI API 사용은 비용이 발생할 수 있다. 별도의 GitHub App이나 개인 GitHub 토큰은 필요하지 않다.
 3. Settings → Actions → General에서 Actions와 **Allow GitHub Actions to create and approve pull requests** 설정을 켠다. GitHub는 생성과 승인 허용을 하나의 설정으로 제공하지만 이 워크플로우는 PR을 승인하지 않는다. 기본 워크플로 권한은 읽기로 유지하고 필요한 잡에만 쓰기 권한을 부여한다.
 4. GitHub Actions 봇이 브랜치와 PR을 만들고 `workflow_dispatch`로 별도 CI를 실행한다. 봇이 유발한 `pull_request` 검사에는 GitHub가 별도 실행 승인을 요구할 수 있으므로 PR의 검사 상태와 승인 안내를 확인한다.
-5. `main`의 보호 규칙에서 PR, 최신 기준 브랜치, 관리자 보호, 대화 해결과 다섯 필수 검사를 요구한다: `Unit tests`, `E2E tests`, `Issue linkage`, `Spec first`, `Review gate`. 승인 수 0개 정책에서는 Review gate가 사람 또는 독립 리뷰 에이전트 검토를 강제한다.
+5. main 보호에 PR, 최신 기준 브랜치, 관리자 보호, 대화 해결, 코드소유자 승인 1개와 다섯 검사를 요구한다: Unit tests, E2E tests, Issue linkage, Spec first, Review gate. CODEOWNERS는 소유자를 지정한다. 별도 업데이트 ruleset은 소유자 User 계정의 PR 병합만 허용한다.
 
-2026-12-01 보완 구현은 기존 필수 승인 수 0개를 유지하면서 별도 Review gate를 추가한다. 사람 승인은 현재 HEAD와 일치하는 저장소 쓰기 권한 리뷰어의 승인이어야 하며 PR 작성자의 자기 승인은 인정하지 않는다. 또는 별도 러너의 읽기 전용 Codex 리뷰가 통과해야 한다. 테스트 실패, draft, 사람의 변경 요청 또는 변경된 PR/요구사항으로는 리뷰를 통과하지 못한다. 실제 설정 적용 결과는 IMPLEMENTATION_RESULTS에 기록한다.
+독립 리뷰가 공유 봇 상태만으로는 승인 경계를 보장할 수 없음을 지적하여, 승인 수 0개를 코드소유자 승인 1개로 보강했다. 소유자의 사람 리뷰 또는 소유자 권한의 로컬 에이전트 승인이 필요하다. 로컬 에이전트는 실제 리뷰 실행과 immutable 입력/판정 artifact를 검증하고 병합 직전에 현재 이슈·설계·테스트·리뷰를 다시 확인한다. 자격 증명은 로컬 Git 로그인에 남고 Actions에 전달하지 않는다. 에이전트 승인을 사람의 직접 리뷰로 주장하지 않는다.
 
 ## 실행과 재시도
 
@@ -38,6 +38,12 @@
 `npm test`에는 임시 Git 저장소 설계/구현 검사와 실제 YAML 스크립트의 모의 GitHub 실행이 포함된다. `npm run test:e2e`에는 데이터 복구·백업 실패·저장 오류·모바일 시나리오가 포함된다. 별도 로컬 포트는 PowerShell에서 `$env:TEST_PORT='3108'`로 지정한다. 기존 서버를 재사용하지 않으므로 검사 대상 코드가 확실하다.
 
 최종 프로젝트와 발표 구성은 [발표·증빙 체크리스트](PRESENTATION.md), 최신 보완 검증 결과는 [보완 결과](HARDENING_RESULTS.md)를 따른다.
+
+## 병합 직전 검증
+
+신뢰한 main 코드에서 `node automation/merge.cjs OWNER REPO PR SHA --approve --dry-run`으로 사전 검증한다. 실제 실행은 dry-run을 제외한다. 현재 열린 이슈, 선행 설계 내용, 공식 CI 정의·실행·잡, 리뷰 입력/판정 artifact와 변경 요청을 검사한다. 승인/병합 직전에 PR 본문과 요구사항을 다시 읽고 SHA를 지정한 병합 API를 사용한다. 일반 GitHub Actions 워크플로에는 main 업데이트 권한이 없다. GitHub의 메타데이터 확인과 API 사이에는 원자성이 없으므로 소유자의 직접 UI 병합도 현재 메타데이터를 확인해야 한다.
+
+최초 설치 시 기본 브랜치에 CODEOWNERS가 없는 고정 PR #22만 부트스트랩 예외다. 독립 리뷰 에이전트가 현재 커밋을 실제 승인한 후 소유자가 검증된 PR을 병합한다. 설치 후 변수를 제거한다.
 
 ## 확인 시나리오
 

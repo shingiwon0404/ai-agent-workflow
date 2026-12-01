@@ -117,3 +117,14 @@ test('all workflows compile and privileged review jobs use trusted code', () => 
   expect(bootstrap.jobs.publish.steps.some(s => s.uses?.startsWith('actions/checkout'))).toBe(false);
   expect(bootstrap.jobs.publish.steps.find(s => s.with?.script).with.script).not.toContain("require('./automation/");
 });
+
+test('dispatch cannot attach successful tests to a different checkout SHA', async () => {
+  const ci = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8'));
+  const step = ci.jobs.unit.steps.find(s => s.name === 'Bind dispatch checkout to its run SHA');
+  const run = inputs => new AsyncFunction('context', step.with.script)({ sha: 'tested', ref: 'refs/heads/candidate', payload: { inputs, repository: { default_branch: 'main' } } });
+  await expect(run({ pull_number: '4', expected_sha: 'other' })).rejects.toThrow('run SHA');
+  await expect(run({ pull_number: '4' })).rejects.toThrow('together');
+  await expect(run({})).rejects.toThrow('registered PR');
+  await expect(run({ pull_number: '4', expected_sha: 'tested' })).resolves.toBeUndefined();
+  expect(ci.jobs.unit.steps.find(s => s.uses?.startsWith('actions/checkout')).with.ref).toBe('${{ github.sha }}');
+});
