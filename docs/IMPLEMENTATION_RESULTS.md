@@ -18,7 +18,7 @@
 
 - `npm ci`: 성공, 취약점 0건.
 - `npm test -- --coverage --json --outputFile=unit-results.json`: 10 suites, 68 tests 통과(독립 리뷰와 병합 검증의 회귀 검사 포함).
-- `TEST_PORT=3108 TEST_BASE_PATH=/ai-agent-workflow npm run test:e2e`: 13 tests 통과. 서비스·복구·저장·키보드·모바일·Pages 상대 경로 및 발표 슬라이드 이동을 포함한다.
+- `TEST_PORT=3108 TEST_BASE_PATH=/ai-agent-workflow npm run test:e2e`: 14 tests 통과. 서비스·복구·저장·키보드·모바일·Pages 경로 경계 및 발표 슬라이드 이동을 포함한다.
 
 원격 CI·독립 리뷰·실제 Pages 배포 결과는 완료 후 이 문서와 이슈에 기록한다. 이전 검토의 성공 결과로 이번 코드의 검증을 대신하지 않는다.
 

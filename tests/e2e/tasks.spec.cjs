@@ -1,5 +1,11 @@
 const { test, expect } = require('@playwright/test');
 
+test('repository mount does not expose assets at the origin root', async ({ request }) => {
+  test.skip(!process.env.TEST_BASE_PATH, 'Only applies to the repository mount.');
+  expect((await request.get('/styles.css')).status()).toBe(404);
+  expect((await request.get('./styles.css')).status()).toBe(200);
+});
+
 test('loads relative assets and home link under the repository subpath', async ({ page }) => {
   const failures = [];
   page.on('pageerror', error => failures.push(error.message));

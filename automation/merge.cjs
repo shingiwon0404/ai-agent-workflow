@@ -44,7 +44,7 @@ function trustedRun(run, branch, bootstrapSha) {
 
 function reviewMatches(snapshot, verdict, pull, specs) {
   validateVerdict(verdict);
-  return verdict.approved && snapshot.number === pull.number && snapshot.sha === pull.head.sha && snapshot.body === pull.body && snapshot.identity === hash([pull.head.sha, pull.body, specs.map(s => s.fingerprint)]);
+  return verdict.approved && snapshot.number === pull.number && snapshot.sha === pull.head.sha && snapshot.baseSha === pull.base.sha && snapshot.body === pull.body && snapshot.identity === hash([pull.head.sha, pull.base.sha, pull.body, specs.map(s => s.fingerprint)]);
 }
 
 function ownerUpdateRestriction(rule, userId, branch) {
@@ -120,9 +120,12 @@ async function merge({ api, github, owner, repo, number, expectedSha, approve = 
   if (state.changesRequested) throw new Error('A current reviewer requested changes.');
   const reviews = await github.paginate(github.rest.pulls.listReviews, { ...context.repo, pull_number: number, per_page: 100 });
   const ownerReview = reviews.filter(r => r.user.login === owner && ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state)).at(-1);
-  const ownerApproved = ownerReview?.state === 'APPROVED' && ownerReview.commit_id === pull.head.sha;
+  const agentApproval = /Owner-authorized local agent/i.test(ownerReview?.body || '');
+  const currentIdentity = hash([pull.head.sha, pull.base.sha, pull.body, specs.map(s => s.fingerprint)]);
+  const marker = ownerReview?.body?.match(/Metadata identity: ([a-f0-9]{64})/)?.[1];
+  const ownerApproved = ownerReview?.state === 'APPROVED' && ownerReview.commit_id === pull.head.sha && (!agentApproval || marker === currentIdentity);
   const proof = await findProof(api, pull, specs, repository.default_branch, bootstrap ? bootstrapSha : undefined);
-  if (!ownerApproved && !proof) throw new Error('No native owner approval or trusted independent-review artifact matches current metadata.');
+  if ((!ownerApproved || agentApproval) && !proof) throw new Error('No native owner approval or trusted independent-review artifact matches current metadata.');
   if (bootstrap && !reviews.some(r => r.user.login === 'github-actions[bot]' && r.state === 'APPROVED' && r.commit_id === pull.head.sha)) throw new Error('Initial independent agent approval is missing.');
   if (!bootstrap && !ownerApproved && (!approve || pull.user.login === owner)) throw new Error('Submit an owner approval for a bot-authored PR, or obtain a separate owner review.');
   if (dryRun) return { ready: true, sha: pull.head.sha, proof: proof?.run.html_url, ownerApprovalRequired: !bootstrap && !ownerApproved };
@@ -131,7 +134,7 @@ async function merge({ api, github, owner, repo, number, expectedSha, approve = 
   // Recheck mutable metadata immediately before the SHA-bound native merge call.
   const fresh = await resolvePull({ github, context, number, expectedSha: pull.head.sha });
   const freshSpecs = await validateSpecFirst({ github, context, pull: fresh, numbers: await requireIssueLink({ github, context, pull: fresh }) });
-  const changed = hash([fresh.body, freshSpecs.map(s => s.fingerprint)]) !== hash([pull.body, specs.map(s => s.fingerprint)]);
+  const changed = hash([fresh.base.sha, fresh.body, freshSpecs.map(s => s.fingerprint)]) !== hash([pull.base.sha, pull.body, specs.map(s => s.fingerprint)]);
   if (changed || (await reviewState({ github, context, pull: fresh })).changesRequested) {
     if (submittedReview) await api('PUT', `/pulls/${number}/reviews/${submittedReview.id}/dismissals`, { message: 'Metadata or review state changed during owner-authorized approval.' });
     throw new Error('Merge-time metadata/review validation failed.');

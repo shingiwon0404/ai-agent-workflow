@@ -114,6 +114,8 @@ test('all workflows compile and privileged review jobs use trusted code', () => 
   expect(governance.on.pull_request_review).toBeUndefined();
   const bootstrap = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/bootstrap-review.yml'), 'utf8'));
   expect(bootstrap.jobs.inspect.permissions.statuses).toBe('read');
+  expect(bootstrap.jobs.review.steps.some(s => s.run?.includes('git init'))).toBe(true);
+  expect(review.jobs.review.steps.some(s => s.run?.includes('git init'))).toBe(true);
   expect(bootstrap.jobs.publish.steps.some(s => s.uses?.startsWith('actions/checkout'))).toBe(false);
   expect(bootstrap.jobs.publish.steps.find(s => s.with?.script).with.script).not.toContain("require('./automation/");
 });

@@ -20,6 +20,10 @@ http.createServer((request, response) => {
     return;
   }
   const localPath = basePath && pathname.startsWith(`${basePath}/`) ? pathname.slice(basePath.length) : pathname;
+  if (basePath && !pathname.startsWith(`${basePath}/`)) {
+    response.writeHead(404).end('Not found');
+    return;
+  }
   const file = files[localPath];
   if (request.method !== 'GET' || !file) {
     response.writeHead(404).end('Not found');

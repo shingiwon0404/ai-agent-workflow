@@ -25,13 +25,14 @@ test('candidate workflow dispatch and PR review refs cannot impersonate trusted 
 });
 
 test('a review artifact cannot approve a different PR, commit or edited issue metadata', () => {
-  const pull = { number: 7, head: { sha: 'abc' }, body: 'Closes #3' }, specs = [{ fingerprint: 'requirements' }];
-  const identity = createHash('sha256').update(JSON.stringify(['abc', pull.body, ['requirements']])).digest('hex');
-  const snapshot = { number: 7, sha: 'abc', body: pull.body, identity };
+  const pull = { number: 7, base: { sha: 'base' }, head: { sha: 'abc' }, body: 'Closes #3' }, specs = [{ fingerprint: 'requirements' }];
+  const identity = createHash('sha256').update(JSON.stringify(['abc', 'base', pull.body, ['requirements']])).digest('hex');
+  const snapshot = { number: 7, sha: 'abc', baseSha: 'base', body: pull.body, identity };
   const verdict = { approved: true, summary: 'The specified implementation and tests have no blocking defects.', findings: [] };
   expect(reviewMatches(snapshot, verdict, pull, specs)).toBe(true);
   expect(reviewMatches({ ...snapshot, number: 8 }, verdict, pull, specs)).toBe(false);
   expect(reviewMatches(snapshot, verdict, { ...pull, body: 'Closes #4' }, specs)).toBe(false);
+  expect(reviewMatches(snapshot, verdict, { ...pull, base: { sha: 'new-base' } }, specs)).toBe(false);
 });
 
 test('native update enforcement accepts only the exact owner user through PRs', () => {

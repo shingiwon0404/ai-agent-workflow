@@ -63,6 +63,8 @@ jobs:
         with:
           name: review-input-${{ inputs.pull_number }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/review-input
+      - name: Initialize the review workspace as a Git repository
+        run: git init --quiet "$RUNNER_TEMP/review-input"
       - uses: openai/codex-action@306c6a196a99dcc6582530c396a19d2672d5e9ec
         with:
           prompt-file: ${{ runner.temp }}/review-input/prompt.txt

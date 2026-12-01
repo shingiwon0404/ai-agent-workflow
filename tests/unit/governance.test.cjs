@@ -31,6 +31,7 @@ test('manual changes must have a separate design commit before any implementatio
   const target = 'docs/specs/issue-3.md';
   expect(() => assertDesignOrder([commit(target), commit('server.cjs')], target)).not.toThrow();
   expect(() => assertDesignOrder([commit(target)], target)).not.toThrow();
+  expect(() => assertDesignOrder([commit(target, 'docs/run.cjs')], target)).toThrow('docs-only');
   expect(() => assertDesignOrder([commit('server.cjs'), commit(target)], target)).toThrow('precede');
   expect(() => assertDesignOrder([commit(target, '.github/workflows/ci.yml')], target)).toThrow('docs-only');
   expect(() => assertDesignOrder([commit(target), commit('server.cjs'), commit(target), commit('server.cjs')], target)).not.toThrow();
@@ -85,7 +86,7 @@ test('a placeholder before code cannot be replaced later to fake spec-first', as
 
 test('review publication rejects requirements edited while the reviewer was running', async () => {
   const original = { title: 'Task', body: 'Original requirement', state: 'open' };
-  const identity = createHash('sha256').update(JSON.stringify([pull.head.sha, pull.body, [fingerprint(original)]])).digest('hex');
+  const identity = createHash('sha256').update(JSON.stringify([pull.head.sha, pull.base.sha, pull.body, [fingerprint(original)]])).digest('hex');
   const github = { rest: { pulls: { get: jest.fn().mockResolvedValue({ data: pull }) }, issues: { get: jest.fn().mockResolvedValue({ data: { ...original, body: 'Changed' } }) }, repos: { createCommitStatus: jest.fn().mockResolvedValue({}) } } };
   const snapshot = { number: 4, sha: pull.head.sha, body: pull.body, identity, specs: [{ number: 3 }] };
   await expect(finalize({ github, context, snapshot, verdict: { approved: true } })).rejects.toThrow('identity changed');

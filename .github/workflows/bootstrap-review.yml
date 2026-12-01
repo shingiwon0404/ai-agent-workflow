@@ -58,6 +58,8 @@ jobs:
         with:
           name: bootstrap-input-${{ github.run_id }}
           path: ${{ runner.temp }}/bootstrap-input
+      - name: Initialize the review workspace as a Git repository
+        run: git init --quiet "$RUNNER_TEMP/bootstrap-input"
       - uses: openai/codex-action@306c6a196a99dcc6582530c396a19d2672d5e9ec
         with:
           prompt-file: ${{ runner.temp }}/bootstrap-input/prompt.txt
@@ -106,7 +108,7 @@ jobs:
             const snapshot = JSON.parse(fs.readFileSync(`${process.env.RUNNER_TEMP}/bootstrap-input/snapshot.json`, 'utf8'));
             if (snapshot.number !== Number(process.env.PR_NUMBER) || snapshot.sha !== process.env.EXPECTED_SHA || snapshot.sha !== process.env.BOOTSTRAP_SHA) throw new Error('Bootstrap identity is not explicitly enabled.');
             const {data: pull} = await github.rest.pulls.get({...context.repo, pull_number: snapshot.number});
-            if (pull.state !== 'open' || pull.head.sha !== snapshot.sha || pull.body !== snapshot.body) throw new Error('PR changed during bootstrap review.');
+            if (pull.state !== 'open' || pull.head.sha !== snapshot.sha || pull.base.sha !== snapshot.baseSha || pull.body !== snapshot.body) throw new Error('PR changed during bootstrap review.');
             for (const spec of snapshot.specs) {
               const {data: issue} = await github.rest.issues.get({...context.repo, issue_number: spec.number});
               const hash = crypto.createHash('sha256').update(JSON.stringify([issue.title || '', issue.body || ''])).digest('hex');
