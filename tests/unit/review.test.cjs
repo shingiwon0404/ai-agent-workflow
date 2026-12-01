@@ -1,5 +1,6 @@
 const zlib = require('node:zlib');
-const { issueNumbers, assertSpec, reportsPassed, validVerdict, status, validate, cached, testEvidence, discover } = require('../../automation/review.cjs');
+const { issueNumbers, assertSpec, validVerdict, status, validate, cached, discover, prepare, publish } = require('../../automation/review.cjs');
+const { evaluate, unitTests, e2eTests, strictJSON } = require('../../automation/harness-evidence.cjs');
 const { readZipJson } = require('../../automation/artifact-json.cjs');
 const { fingerprint } = require('../../automation/issue-state.cjs');
 const context = { repo: { owner: 'team', repo: 'app' }, payload: { repository: { default_branch: 'main' } }, serverUrl: 'https://github.com', runId: 7 };
@@ -15,8 +16,13 @@ function zip(name, value) {
   return Buffer.concat([local, file, data, central, file, end]);
 }
 
-const unitReport = () => ({ success: true, numTotalTests: 49, numPassedTests: 49, numFailedTests: 0, testResults: [{ assertionResults: Array.from({ length: 49 }, () => ({ status: 'passed', numPassingAsserts: 1 })) }] });
-const e2eReport = () => ({ stats: { expected: 12, unexpected: 0, skipped: 0 } });
+const SHA = 'a'.repeat(40), BASE = 'b'.repeat(40);
+const evidence = () => ({
+  sha: SHA, base: BASE,
+  unit: { exitCode: 0, success: true, numTotalTests: 2, numPassedTests: 2, numFailedTests: 0, tests: [{ key: 'tests/unit/a.test.cjs::one', passed: true }, { key: 'tests/unit/a.test.cjs::two', passed: true }] },
+  e2e: { exitCode: 0, stats: { expected: 1, unexpected: 0, flaky: 0, skipped: 0 }, tests: [{ key: 'tasks.spec.cjs::adds', passed: true }] },
+  baseline: { unit: ['tests/unit/a.test.cjs::one'], e2e: ['tasks.spec.cjs::adds'] },
+});
 
 test('issue links ignore HTML comments and code samples', () => {
   expect(issueNumbers('<!-- Closes #8 -->\n```\nFixes #9\n```\nResolves #3')).toEqual([3]);
@@ -34,15 +40,33 @@ test('ZIP reader reads a named JSON without extracting arbitrary files', () => {
   expect(() => readZipJson(Buffer.from('broken'), 'unit-results.json')).toThrow('Invalid');
 });
 
-test('real executed case results are required without relying on Circus assertion-count fields', () => {
-  expect(reportsPassed(unitReport(), e2eReport())).toBe(true);
-  const empty = unitReport(); empty.testResults[0].assertionResults.forEach(a => { a.numPassingAsserts = 0; });
-  expect(reportsPassed(empty, e2eReport())).toBe(true);
-  empty.testResults[0].assertionResults=[];
-  expect(reportsPassed(empty, e2eReport())).toBe(false);
-  expect(reportsPassed(unitReport(), { stats: { expected: 0, unexpected: 0, skipped: 12 } })).toBe(false);
-  const failed = unitReport(); failed.numFailedTests = 1;
-  expect(reportsPassed(failed, e2eReport())).toBe(false);
+test('harness evidence is bound to the reviewed head and current base', () => {
+  expect(evaluate(evidence(), { sha: SHA, base: BASE })).toMatchObject({ ok: true, unit: 2, e2e: 1 });
+  expect(evaluate(evidence(), { sha: SHA, base: 'c'.repeat(40) }).ok).toBe(false);
+  expect(evaluate(evidence(), { sha: 'c'.repeat(40), base: BASE }).ok).toBe(false);
+  expect(evaluate(undefined, { sha: SHA, base: BASE }).ok).toBe(false);
+});
+
+test('harness evidence requires every executed case to pass and existing tests to remain', () => {
+  const failed = evidence(); failed.unit.tests[1].passed = false;
+  expect(evaluate(failed, { sha: SHA, base: BASE }).ok).toBe(false);
+  const crashed = evidence(); crashed.e2e.exitCode = 1;
+  expect(evaluate(crashed, { sha: SHA, base: BASE }).ok).toBe(false);
+  const empty = evidence(); empty.e2e = { exitCode: 0, stats: { expected: 0, unexpected: 0, flaky: 0, skipped: 1 }, tests: [] };
+  expect(evaluate(empty, { sha: SHA, base: BASE }).ok).toBe(false);
+  const removed = evidence(); removed.baseline.unit.push('tests/unit/a.test.cjs::deleted');
+  expect(evaluate(removed, { sha: SHA, base: BASE })).toMatchObject({ ok: false, reason: expect.stringContaining('owner approval') });
+  expect(evaluate(removed, { sha: SHA, base: BASE, ownerApproved: true })).toMatchObject({ ok: true, missing: ['tests/unit/a.test.cjs::deleted'] });
+});
+
+test('raw reports must be exactly one JSON document and suite load failures do not pass', () => {
+  expect(() => strictJSON('{"a":1}{"b":2}', 'Unit')).toThrow('exactly one');
+  const path = require('node:path'), root = path.resolve('/w');
+  expect(unitTests({ testResults: [{ name: path.join(root, 'tests/unit/a.test.cjs'), status: 'failed', assertionResults: [{ fullName: 'one', status: 'passed' }] }] }, root))
+    .toEqual([{ key: 'tests/unit/a.test.cjs::one', passed: false }]);
+  const report = { suites: [{ title: 'tasks.spec.cjs', specs: [{ file: 'tasks.spec.cjs', title: 'adds', ok: true, tests: [{ status: 'expected' }] }],
+    suites: [{ title: 'group', specs: [{ file: 'tasks.spec.cjs', title: 'skips', ok: true, tests: [{ status: 'skipped' }] }] }] }] };
+  expect(e2eTests(report)).toEqual([{ key: 'tasks.spec.cjs::adds', passed: true }, { key: 'tasks.spec.cjs::group > skips', passed: false }]);
 });
 
 test('duplicate status writes are suppressed while changed outcomes are recorded', async () => {
@@ -64,6 +88,8 @@ function validator() {
   const rest = { pulls: { get: jest.fn().mockResolvedValue({ data: pull }), listCommits: jest.fn() }, issues: { get: jest.fn().mockResolvedValue({ data: issue }) }, repos: {
     getCommit: jest.fn(async ({ ref }) => ({ data: { files: [{ filename: ref === 'design' ? 'docs/specs/issue-3.md' : 'public/app.js', status: 'modified' }] } })),
     getContent: jest.fn().mockResolvedValue({ data: { type: 'file', encoding: 'base64', content: Buffer.from(spec).toString('base64') } }),
+    getBranch: jest.fn().mockResolvedValue({ data: { commit: { sha: BASE } } }),
+    compareCommits: jest.fn().mockResolvedValue({ data: { behind_by: 0 } }),
   } };
   return { rest, paginate: jest.fn().mockResolvedValue([{ sha: 'design' }, { sha: 'code' }]) };
 }
@@ -72,6 +98,11 @@ test('validates separate substantive design before implementation and rejects cl
   const github = validator();
   const result = await validate({ github, context, number: 4, sha: 'head' });
   expect(result.specs[0].number).toBe(3);
+  expect(result.base).toBe(BASE);
+  github.rest.repos.getBranch.mockResolvedValue({ data: { commit: { sha: 'c'.repeat(40) } } });
+  const advanced = await validate({ github, context, number: 4, sha: 'head' });
+  expect(advanced.identity).not.toBe(result.identity);
+  github.rest.repos.getBranch.mockResolvedValue({ data: { commit: { sha: BASE } } });
   github.rest.issues.get.mockResolvedValue({ data: { ...issue, state: 'closed' } });
   await expect(validate({ github, context, number: 4, sha: 'head' })).rejects.toThrow('open');
 });
@@ -97,23 +128,44 @@ test('expired original verdict cannot keep an unchanged PR permanently green', a
   await expect(cached(github, context, pull, 'identity')).resolves.toBeNull();
 });
 
-test('formal CI identity and uploaded reports are both required for the test gate', async () => {
-  const rest = { repos: { getContent: jest.fn().mockResolvedValue({ data: { sha: 'canonical' } }) }, actions: {
-    getWorkflow: jest.fn().mockResolvedValue({ data: { id: 9 } }), listWorkflowRuns: jest.fn(),
-    listWorkflowRunArtifacts: jest.fn().mockResolvedValue({ data: { artifacts: [{ id: 1, name: 'unit-report-7', expired: false }, { id: 2, name: 'e2e-report-7', expired: false }] } }),
-    downloadArtifact: jest.fn(async ({ artifact_id }) => ({ status: 200, data: artifact_id === 1 ? zip('unit-results.json', unitReport()) : zip('e2e-results.json', e2eReport()) })),
-  } };
-  const runs = [{ id: 7, workflow_id: 9, head_sha: 'head', conclusion: 'success', path: '.github/workflows/ci.yml', html_url: 'ci-run' }];
-  const github = { rest, paginate: jest.fn().mockResolvedValue(runs) };
-  await expect(testEvidence(github, context, pull, false)).resolves.toEqual({ run: 'ci-run', unit: 49, e2e: 12 });
-  rest.actions.listWorkflowRunArtifacts.mockResolvedValue({ data: { artifacts: [] } });
-  await expect(testEvidence(github, context, pull, false)).resolves.toBeNull();
+function gateGithub(gate) {
+  const github = validator();
+  github.rest.repos.getCombinedStatusForRef = jest.fn().mockResolvedValue({ data: { statuses: gate ? [gate] : [] } });
+  github.rest.repos.createCommitStatus = jest.fn();
+  github.rest.pulls.listReviews = jest.fn();
+  return github;
+}
+
+test('a stale success is invalidated before fallible checks and errors leave a blocking status', async () => {
+  const github = gateGithub({ context: 'Review gate', state: 'success', description: 'AI:old-identity', creator: { login: 'github-actions[bot]' } });
+  github.paginate.mockImplementation(async method => {
+    if (method === github.rest.pulls.listReviews) throw Object.assign(new Error('API unavailable'), { status: 502 });
+    return [{ sha: 'design' }, { sha: 'code' }];
+  });
+  await expect(prepare({ github, context, core: { setOutput: jest.fn() }, number: 4, sha: 'head', directory: 'unused' })).rejects.toThrow('API unavailable');
+  const gate = github.rest.repos.createCommitStatus.mock.calls.map(c => c[0]).filter(c => c.context === 'Review gate');
+  expect(gate[0]).toMatchObject({ state: 'pending', description: expect.stringMatching(/^Rechecking:/) });
+  expect(gate.at(-1)).toMatchObject({ state: 'failure', description: expect.stringContaining('API unavailable') });
 });
 
-test('a newer failed official run cannot reuse old successful CI reports', async () => {
-  const rest={repos:{getContent:jest.fn().mockResolvedValue({data:{sha:'canonical'}})},actions:{getWorkflow:jest.fn().mockResolvedValue({data:{id:9}}),listWorkflowRuns:jest.fn(),listWorkflowRunArtifacts:jest.fn()}};
-  const runs=[{id:8,workflow_id:9,head_sha:'head',conclusion:'failure',path:'.github/workflows/ci.yml',updated_at:'2026-12-02T00:00:00Z'},{id:7,workflow_id:9,head_sha:'head',conclusion:'success',path:'.github/workflows/ci.yml',updated_at:'2026-12-01T00:00:00Z'}];
-  const github={rest,paginate:jest.fn().mockResolvedValue(runs)};
-  await expect(testEvidence(github,context,pull,false)).resolves.toBeNull();
-  expect(rest.actions.listWorkflowRunArtifacts).not.toHaveBeenCalled();
+test('a head that does not contain the current main tip is never reviewed or approved', async () => {
+  const github = gateGithub();
+  github.rest.repos.compareCommits.mockResolvedValue({ data: { behind_by: 2 } });
+  const core = { setOutput: jest.fn() };
+  await prepare({ github, context, core, number: 4, sha: 'head', directory: 'unused' });
+  expect(core.setOutput).not.toHaveBeenCalled();
+  expect(github.rest.repos.createCommitStatus).toHaveBeenLastCalledWith(expect.objectContaining({ context: 'Review gate', state: 'pending', description: expect.stringContaining('Update the branch') }));
+});
+
+test('publication fails closed for missing evidence and for a changed base', async () => {
+  const github = gateGithub();
+  github.paginate.mockImplementation(async method => method === github.rest.pulls.listReviews ? [] : [{ sha: 'design' }, { sha: 'code' }]);
+  const { identity } = await validate({ github, context, number: 4, sha: 'head' });
+  const snapshot = { number: 4, sha: 'head', base: BASE, identity };
+  const verdict = { approved: true, summary: 'Requirements, implementation and assertions match with no blocking defect.', findings: [] };
+  await publish({ github, context, snapshot, verdict });
+  expect(github.rest.repos.createCommitStatus).toHaveBeenLastCalledWith(expect.objectContaining({ state: 'failure', description: 'Trusted harness produced no evidence.' }));
+  github.rest.repos.getBranch.mockResolvedValue({ data: { commit: { sha: 'c'.repeat(40) } } });
+  await publish({ github, context, snapshot, verdict, evidence: { ...evidence(), sha: 'head' } });
+  expect(github.rest.repos.createCommitStatus).toHaveBeenLastCalledWith(expect.objectContaining({ state: 'failure', description: 'Review metadata/base/requirements changed.' }));
 });

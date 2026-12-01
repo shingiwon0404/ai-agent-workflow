@@ -47,6 +47,26 @@ test('automatic review privileges run only trusted code and the reviewer is read
   expect(trigger.on.pull_request_target.types).toContain('edited');
   expect(trigger.on.workflow_run.workflows).toContain('CI');
   expect(trigger.on.pull_request_review).toBeUndefined();
+  expect(trigger.on.push.branches).toEqual(['main']);
+});
+
+test('candidate code runs only in the read-only trusted harness job before the AI review', () => {
+  const review = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/review-one.yml'), 'utf8'));
+  const tests = review.jobs.tests;
+  expect(tests.permissions).toEqual({ contents: 'read' });
+  expect(JSON.stringify(tests)).not.toMatch(/secrets\./);
+  expect(tests.steps[0].with).toMatchObject({ ref: '${{ github.event.repository.default_branch }}', path: 'trusted', 'persist-credentials': false });
+  expect(tests.steps[1].with).toMatchObject({ ref: '${{ inputs.sha }}', path: 'candidate', 'persist-credentials': false });
+  expect(tests.steps.find(s => s.uses?.startsWith('actions/setup-node')).with.cache).toBeUndefined();
+  expect(tests.steps.find(s => s.run?.includes('test-harness.sh')).run).toMatch(/^bash trusted\/automation\/test-harness\.sh /);
+  expect(review.jobs.review.needs).toEqual(['prepare', 'tests']);
+  expect(review.jobs.review.if).toContain("needs.tests.result == 'success'");
+  expect(review.jobs.publish.needs).toContain('tests');
+  const script = fs.readFileSync(path.join(root, 'automation/test-harness.sh'), 'utf8');
+  expect(script).toContain('merge-base --is-ancestor "$BASE" "$SHA"');
+  expect(script).toContain('sudo -u harness env -i');
+  expect(script).toContain('npm ci --ignore-scripts');
+  expect(script).toContain('--config "$RUN/config/jest.config.cjs"');
 });
 
 test('irreversible drop-sudo permits only one Codex invocation in each fresh job', () => {

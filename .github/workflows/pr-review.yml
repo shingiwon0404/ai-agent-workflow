@@ -2,6 +2,9 @@ name: Automatic PR review
 on:
   pull_request_target:
     types: [opened, reopened, synchronize, edited, ready_for_review, converted_to_draft]
+  # A new default-branch tip changes every PR's review identity; re-evaluate all open PRs at once.
+  push:
+    branches: [main]
   workflow_run:
     workflows: [CI]
     types: [completed]

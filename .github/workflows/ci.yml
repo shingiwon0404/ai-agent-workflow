@@ -51,6 +51,25 @@ jobs:
             unit-results.json
             coverage/
           retention-days: 14
+  harness:
+    name: Review harness smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - name: Run this revision as both trusted harness and candidate
+        run: |
+          SHA=$(git rev-parse HEAD)
+          bash automation/test-harness.sh "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/harness" "$SHA" "$SHA"
+          node -e "const e=require(process.argv[1]);const r=require('./automation/harness-evidence.cjs').evaluate(e,{sha:e.sha,base:e.base,ownerApproved:false});if(!r.ok||r.missing.length)throw new Error(r.reason||'baseline gap');console.log(r)" "$RUNNER_TEMP/harness/evidence.json"
   e2e:
     name: E2E tests
     runs-on: ubuntu-latest
