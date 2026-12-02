@@ -107,11 +107,23 @@ test('an unresolvable workflow for a newer same-named check makes that result un
 });
 
 test('titles from GitHub data are rendered as literal text', async () => {
-  const title = 'x [link](http://evil) ![img](http://i) `code` *b*';
+  const title = 'x [link](http://evil) https://example.com www.example.com `code` *b*';
   const text = toMarkdown(await collect({ github: fake({ pulls: [pull(16, { title })] }), context }));
-  const row = text.split('\n').find(l => l.startsWith('| #16') || l.includes('| x '));
-  expect(row).toContain('x \\[link\\]\\(http://evil\\) \\!\\[img\\]\\(http://i\\) \\`code\\` \\*b\\*');
-  expect(text.split('\n').filter(l => l.includes('x \\[link')).length).toBe(1);
+  expect(text).toContain('| #16 | `` x [link](http://evil) https://example.com www.example.com `code` *b* `` |');
+  expect(text.split('\n').filter(l => l.includes('x [link')).length).toBe(1);
+});
+
+test('a check whose workflow cannot be identified is unknown, not an older pass', async () => {
+  const older = { ...ciRun, id: 1, name: 'Unit tests', conclusion: 'success' };
+  for (const [number, newer, path] of [
+    [17, { id: 5, name: 'Unit tests', conclusion: 'failure', app: { slug: 'github-actions' } }, '.github/workflows/ci.yml'],
+    [18, { id: 5, name: 'Unit tests', conclusion: 'failure', app: { slug: 'github-actions' }, details_url: 'https://github.com/team/app/actions/runs/888/job/3' }, ''],
+  ]) {
+    const github = fake({ pulls: [pull(number)], checkRuns: { [`head${number}`]: [older, newer] } });
+    github.rest.actions.getWorkflowRun.mockImplementation(async ({ run_id }) => ({ data: { path: run_id === 888 ? path : '.github/workflows/ci.yml' } }));
+    const [entry] = (await collect({ github, context })).entries;
+    expect(entry.ci.unit).toBe('unknown');
+  }
 });
 
 test('a spec without any implementation commit is reported explicitly', async () => {
@@ -136,7 +148,7 @@ test('data that cannot be read is reported as unknown, never guessed', async () 
 test('markdown keeps table cells safe and states unknown values', async () => {
   const github = fake({ pulls: [pull(5, { title: 'bad | title\nnext' })], failing: ['statuses'] });
   const text = toMarkdown(await collect({ github, context }));
-  expect(text).toContain('| #5 | bad title next |');
+  expect(text).toContain('| #5 | ` bad title next ` |');
   expect(text).toContain('unknown');
   expect(text.split('\n').filter(l => l.startsWith('| #5')).length).toBe(1);
 });

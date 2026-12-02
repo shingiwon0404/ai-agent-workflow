@@ -53,10 +53,10 @@ async function checks(github, context, sha) {
   const fromCi = async check => {
     if (check.app?.slug !== 'github-actions') return false;
     const id = String(check.details_url || '').match(/\/actions\/runs\/(\d+)/)?.[1];
-    if (!id) return false;
-    if (!paths.has(id)) paths.set(id, await attempt(async () => (await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: Number(id) })).data.path));
+    if (!id) return UNKNOWN;
+    if (!paths.has(id)) paths.set(id, await attempt(async () => (await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: Number(id) })).data.path || UNKNOWN));
     const path = paths.get(id);
-    return path === UNKNOWN ? UNKNOWN : path === '.github/workflows/ci.yml';
+    return !path || path === UNKNOWN ? UNKNOWN : path === '.github/workflows/ci.yml';
   };
   // A candidate whose workflow cannot be resolved might be the real newest CI job, so the result is
   // unknown rather than an older passing check.
@@ -113,7 +113,12 @@ async function collect({ github, context }) {
 }
 
 const cell = value => String(value ?? UNKNOWN).replace(/[\r\n|\s]+/g, ' ').trim() || UNKNOWN;
-const literal = value => cell(value).replace(/[\\`*_{}[\]()<>#+!~&-]/g, ch => `\\${ch}`);
+// A code span is the only form that stops Markdown syntax, HTML and bare-URL autolinks from rendering.
+const literal = value => {
+  const text = cell(value);
+  const fence = '`'.repeat(Math.max(0, ...(text.match(/`+/g) || []).map(run => run.length)) + 1);
+  return `${fence} ${text} ${fence}`;
+};
 const link = (text, url) => url ? `[${cell(text)}](${cell(url).replace(/[()\s]/g, '')})` : cell(text);
 const ci = value => value === UNKNOWN ? UNKNOWN : `${link(`Unit ${value.unit}`, value.unit_url)} / ${link(`E2E ${value.e2e}`, value.e2e_url)}`;
 const gate = value => value === UNKNOWN ? UNKNOWN : `${value.issueLinkage}/${value.specFirst}/${value.reviewGate}`;
