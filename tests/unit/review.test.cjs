@@ -199,6 +199,49 @@ test('mandatory CI is the latest official ci.yml run with both jobs and reports 
   await expect(ciState(github, context, 'head')).resolves.toBe('failure');
 });
 
+test('each CI report is read from the attempt of the job that succeeded, including partial reruns', async () => {
+  const actions = ciActions({ jobs: [{ name: 'Unit tests', conclusion: 'success', run_attempt: 1 }, { name: 'E2E tests', conclusion: 'success', run_attempt: 2 }] });
+  const github = { rest: { actions }, paginate: jest.fn(ciPaginate(actions)) };
+  const named = () => ({ data: { artifacts: [
+    { id: 31, name: 'unit-report-20-1', expired: false }, { id: 32, name: 'e2e-report-20-2', expired: false },
+    { id: 33, name: 'e2e-report-20-1', expired: false }] } });
+  actions.listWorkflowRunArtifacts.mockImplementation(async () => named());
+  actions.state.runs[0].created_at = new Date().toISOString();
+  actions.state.runs[0].run_attempt = 2;
+  await expect(ciState(github, context, 'head')).resolves.toBe('success');
+  // A failing report from the successful attempt blocks, while an older failed attempt's report is ignored.
+  actions.state.reports.e2e = { stats: { expected: 0, unexpected: 1 } };
+  await expect(ciState(github, context, 'head')).resolves.toBe('failure');
+  // Missing the attempt-specific report of a fresh run fails even if another attempt's report exists.
+  actions.state.reports.e2e = e2eCi();
+  actions.listWorkflowRunArtifacts.mockImplementation(async () => ({ data: { artifacts: [{ id: 31, name: 'unit-report-20-1', expired: false }, { id: 33, name: 'e2e-report-20-1', expired: false }] } }));
+  await expect(ciState(github, context, 'head')).resolves.toBe('failure');
+});
+
+test('a partial rerun is judged from every attempt, as the real API omits untouched jobs for the latest filter', async () => {
+  const attempts = [
+    { name: 'Unit tests', conclusion: 'success', run_attempt: 1 },
+    { name: 'E2E tests', conclusion: 'failure', run_attempt: 1 },
+    { name: 'E2E tests', conclusion: 'success', run_attempt: 2 }];
+  const actions = ciActions({ jobs: attempts });
+  // Mimic GitHub: filter 'latest' returns only jobs of the newest attempt, 'all' returns every attempt.
+  const paginate = jest.fn(async (method, params) => {
+    if (method !== actions.listJobsForWorkflowRun) return ciPaginate(actions)(method, params);
+    const jobs = actions.state.jobs;
+    const newest = Math.max(...jobs.map(j => j.run_attempt));
+    return params.filter === 'all' ? jobs : jobs.filter(j => j.run_attempt === newest);
+  });
+  const github = { rest: { actions }, paginate };
+  actions.state.runs[0].created_at = new Date().toISOString();
+  actions.state.runs[0].run_attempt = 2;
+  actions.listWorkflowRunArtifacts.mockImplementation(async () => ({ data: { artifacts: [
+    { id: 31, name: 'unit-report-20-1', expired: false }, { id: 32, name: 'e2e-report-20-2', expired: false }] } }));
+  await expect(ciState(github, context, 'head')).resolves.toBe('success');
+  // The most recent execution of a job decides: a later failed attempt overrides an earlier success.
+  actions.state.jobs = [...attempts, { name: 'Unit tests', conclusion: 'failure', run_attempt: 3 }];
+  await expect(ciState(github, context, 'head')).resolves.toBe('failure');
+});
+
 test('only default-branch review workflow runs can supply a cached verdict', async () => {
   const repo = { full_name: 'team/app' };
   const ok = { repository: repo, path: '.github/workflows/pr-review.yml', event: 'pull_request_target', head_branch: 'feature' };

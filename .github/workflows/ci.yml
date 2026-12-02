@@ -46,7 +46,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: unit-report-${{ github.run_id }}
+          name: unit-report-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             unit-results.json
             coverage/
@@ -91,13 +91,13 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
-          name: e2e-report-${{ github.run_id }}
+          name: e2e-report-${{ github.run_id }}-${{ github.run_attempt }}
           path: test-results/e2e-results.json
           retention-days: 14
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: failure()
         with:
-          name: e2e-debug-${{ github.run_id }}
+          name: e2e-debug-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             playwright-report/
             test-results/
