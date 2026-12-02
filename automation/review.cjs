@@ -177,7 +177,15 @@ async function ciState(github, context, sha) {
     .sort((a, b) => b.id - a.id)[0];
   if (!latest || latest.status !== 'completed') return 'pending';
   if (latest.conclusion !== 'success') return 'failure';
-  const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, { ...context.repo, run_id: latest.id, filter: 'latest', per_page: 100 });
+  // A partial rerun re-executes only some jobs, so 'latest' would omit the untouched ones; fetch every
+  // attempt and judge each required job by its own most recent execution.
+  const all = await github.paginate(github.rest.actions.listJobsForWorkflowRun, { ...context.repo, run_id: latest.id, filter: 'all', per_page: 100 });
+  const jobs = [];
+  for (const job of all) {
+    const index = jobs.findIndex(j => j.name === job.name);
+    if (index < 0) jobs.push(job);
+    else if ((job.run_attempt ?? 0) > (jobs[index].run_attempt ?? 0)) jobs[index] = job;
+  }
   for (const name of ['Unit tests', 'E2E tests']) if (jobs.find(j => j.name === name)?.conclusion !== 'success') return 'failure';
   const { data } = await github.rest.actions.listWorkflowRunArtifacts({ ...context.repo, run_id: latest.id, per_page: 100 });
   // Each report belongs to the attempt of the job that produced it; after a partial rerun the two
