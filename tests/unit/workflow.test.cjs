@@ -43,11 +43,15 @@ test('automatic review privileges run only trusted code and the reviewer is read
   expect(review.jobs.review.permissions).toEqual({ contents: 'read' });
   expect(review.jobs.review.steps.find(s => s.uses?.startsWith('openai/codex-action')).with['permission-profile']).toBe(':read-only');
   for (const name of ['prepare', 'publish']) expect(review.jobs[name].steps[0].with.ref).toBe('${{ github.event.repository.default_branch }}');
-  const trigger = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/pr-review.yml'), 'utf8'));
-  expect(trigger.on.pull_request_target.types).toContain('edited');
-  expect(trigger.on.workflow_run.workflows).toContain('CI');
-  expect(trigger.on.pull_request_review).toBeUndefined();
-  expect(trigger.on.push.branches).toEqual(['main']);
+  // Stage 1 installs the review code inertly; the trigger workflow arrives in the activation PR.
+  const triggerFile = path.join(root, '.github/workflows/pr-review.yml');
+  if (fs.existsSync(triggerFile)) {
+    const trigger = yaml.load(fs.readFileSync(triggerFile, 'utf8'));
+    expect(trigger.on.pull_request_target.types).toContain('edited');
+    expect(trigger.on.workflow_run.workflows).toContain('CI');
+    expect(trigger.on.pull_request_review).toBeUndefined();
+    expect(trigger.on.push.branches).toEqual(['main']);
+  }
 });
 
 test('candidate code runs only in the read-only trusted harness job before the AI review', () => {
