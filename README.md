@@ -2,7 +2,7 @@
 
 [한 걸음 서비스](https://shingiwon0404.github.io/ai-agent-workflow/)에서 로컬 서버 없이 사용할 수 있다. 데이터는 해당 사이트의 현재 브라우저에 저장되며 로컬 서버에서 저장한 데이터와는 별개다.
 
-GitHub Pages는 보호된 main의 정확한 커밋을 Unit/E2E로 검사한 뒤 public 디렉터리만 게시한다. 수동 유지보수 PR은 Issue agent의 release_branch/expected_sha 입력으로 봇이 작성하도록 하여 코드소유자가 승인할 수 있다. 배포 관련 이슈는 #19, 워크플로 확장 보강은 별도 PR #22에서 보류 중이다.
+GitHub Pages는 보호된 main의 정확한 커밋을 Unit/E2E로 검사한 뒤 public 디렉터리만 게시한다. 수동 유지보수 PR은 Issue agent의 release_branch/expected_sha 입력으로 봇이 작성하도록 하여 코드소유자가 승인할 수 있다. 자동 PR 리뷰는 [운영 문서](docs/AUTOMATIC_REVIEW.md)를 따른다. 이전 보강 초안 PR #22는 검증된 교체 PR이 반영되면 정리한다.
 
 작은 할 일 앱과 GitHub 이슈에서 설계·구현·테스트·PR까지 이어지는 Codex 자동화 예제다. 계정 없이 할 일을 추가·완료 표시·삭제할 수 있으며 목록은 같은 브라우저에 저장된다. 저장 데이터가 손상되면 복구 안내를 표시하고 원본 백업 후 저장한다.
 

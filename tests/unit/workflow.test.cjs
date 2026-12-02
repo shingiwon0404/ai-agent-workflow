@@ -23,7 +23,7 @@ afterEach(() => {
 
 test('both workflow files parse and all inline GitHub scripts compile', () => {
   const ci = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8'));
-  for (const configuration of [workflow, ci]) for (const job of Object.values(configuration.jobs)) for (const step of job.steps) {
+  for (const configuration of [workflow, ci]) for (const job of Object.values(configuration.jobs)) for (const step of job.steps || []) {
     if (step.with?.script) expect(() => new AsyncFunction('require', 'github', 'context', 'core', step.with.script)).not.toThrow();
   }
   const steps = workflow.jobs.design.steps;
@@ -34,9 +34,65 @@ test('both workflow files parse and all inline GitHub scripts compile', () => {
   expect(workflow.jobs.implement.steps.some(s => s.with?.['prompt-file']?.includes('issue-design/issue-prompt.txt'))).toBe(true);
 });
 
+test('automatic review privileges run only trusted code and the reviewer is read-only', () => {
+  for (const file of fs.readdirSync(path.join(root, '.github/workflows'))) {
+    const configuration = yaml.load(fs.readFileSync(path.join(root, '.github/workflows', file), 'utf8'));
+    for (const job of Object.values(configuration.jobs)) for (const step of job.steps || []) if (step.with?.script) expect(() => new AsyncFunction('require', 'github', 'context', 'core', step.with.script)).not.toThrow();
+  }
+  const review = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/review-one.yml'), 'utf8'));
+  expect(review.jobs.review.permissions).toEqual({ contents: 'read' });
+  expect(review.jobs.review.steps.find(s => s.uses?.startsWith('openai/codex-action')).with['permission-profile']).toBe(':read-only');
+  for (const name of ['prepare', 'publish']) expect(review.jobs[name].steps[0].with.ref).toBe('${{ github.event.repository.default_branch }}');
+  // Stage 1 installs the review code inertly; the trigger workflow arrives in the activation PR.
+  const triggerFile = path.join(root, '.github/workflows/pr-review.yml');
+  if (fs.existsSync(triggerFile)) {
+    const trigger = yaml.load(fs.readFileSync(triggerFile, 'utf8'));
+    expect(trigger.on.pull_request_target.types).toContain('edited');
+    expect(trigger.on.workflow_run.workflows).toContain('CI');
+    expect(trigger.on.pull_request_review).toBeUndefined();
+    expect(trigger.on.push.branches).toEqual(['main']);
+  }
+});
+
+test('official CI tests the reviewed PR head, not the synthetic merge commit', () => {
+  const ci = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8'));
+  for (const job of Object.values(ci.jobs)) {
+    const checkout = job.steps.find(s => s.uses?.startsWith('actions/checkout'));
+    expect(checkout.with.ref).toBe('${{ github.event.pull_request.head.sha || github.sha }}');
+  }
+});
+
+test('candidate code runs only in the read-only trusted harness job before the AI review', () => {
+  const review = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/review-one.yml'), 'utf8'));
+  const tests = review.jobs.tests;
+  expect(tests.permissions).toEqual({ contents: 'read' });
+  expect(JSON.stringify(tests)).not.toMatch(/secrets\./);
+  // The trusted tree is pinned to the exact base the evidence is labelled with, not the moving default branch.
+  expect(tests.steps[0].with).toMatchObject({ ref: '${{ needs.prepare.outputs.base }}', path: 'trusted', 'persist-credentials': false });
+  expect(fs.readFileSync(path.join(root, 'automation/test-harness.sh'), 'utf8')).toContain('git -C "$TRUSTED" rev-parse HEAD)" = "$BASE"');
+  expect(tests.steps[1].with).toMatchObject({ ref: '${{ inputs.sha }}', path: 'candidate', 'persist-credentials': false });
+  expect(tests.steps.find(s => s.uses?.startsWith('actions/setup-node')).with.cache).toBeUndefined();
+  expect(tests.steps.find(s => s.run?.includes('test-harness.sh')).run).toMatch(/^bash trusted\/automation\/test-harness\.sh /);
+  expect(review.jobs.review.needs).toEqual(['prepare', 'tests']);
+  expect(review.jobs.review.if).toContain("needs.tests.result == 'success'");
+  expect(review.jobs.publish.needs).toContain('tests');
+  const script = fs.readFileSync(path.join(root, 'automation/test-harness.sh'), 'utf8');
+  expect(script).toContain('merge-base --is-ancestor "$BASE" "$SHA"');
+  expect(script).toContain('sudo -u harness env -i');
+  expect(script).toContain('npm ci --ignore-scripts');
+  // Candidate dependency configuration is only consumed inside the unprivileged boundary.
+  expect(script).toMatch(/cd "\$RUN\/candidate" && timeout 900 sudo -u harness env -i .* npm ci --ignore-scripts/);
+  expect(script).not.toMatch(/candidate.*as_root npm/);
+  expect(script).toContain('--config "$RUN/config/jest.config.cjs"');
+  // The Playwright reporting process loads only trusted code; the candidate app is a separate unprivileged server.
+  expect(script).toMatch(/E2E=\$\(run e2e as_trusted env "HARNESS_APP=\$RUN\/candidate" HARNESS_EXTERNAL_SERVER=1/);
+  expect(script).toContain('sudo -u harness env -i "PATH=$PATH" "HOME=$SCRATCH" "PORT=$PORT" "BASE_PATH=$BASE_PATH" node server.cjs');
+  expect(fs.readFileSync(path.join(root, 'automation/harness/playwright.config.cjs'), 'utf8')).toContain("testDir: path.join(root, 'tests/e2e')");
+});
+
 test('irreversible drop-sudo permits only one Codex invocation in each fresh job', () => {
   for (const job of Object.values(workflow.jobs)) {
-    const calls = job.steps.filter(step => step.uses?.startsWith('openai/codex-action@'));
+    const calls = (job.steps || []).filter(step => step.uses?.startsWith('openai/codex-action@'));
     expect(calls.length).toBeLessThanOrEqual(1);
     for (const call of calls) {
       expect(call.with['permission-profile']).toBe(call.with['working-directory']?.includes('release-review') ? ':read-only' : ':workspace');
