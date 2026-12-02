@@ -35,7 +35,7 @@ async function specOrder(github, context, pull) {
     if (implementation < 0 && files.some(f => !f.filename.startsWith('docs/'))) implementation = index;
   }
   const sha = index => index < 0 ? null : refs[index].sha;
-  const order = spec < 0 ? 'no-spec-commit' : implementation < 0 || spec < implementation ? 'spec-first' : 'spec-late';
+  const order = spec < 0 ? 'no-spec-commit' : implementation < 0 ? 'no-implementation-commit' : spec < implementation ? 'spec-first' : 'spec-late';
   return { order, spec_commit: sha(spec), implementation_commit: sha(implementation) };
 }
 
@@ -47,9 +47,22 @@ async function specFields(github, context, pull) {
 
 async function checks(github, context, sha) {
   const { data } = await github.rest.checks.listForRef({ ...context.repo, ref: sha, per_page: 100 });
-  const latest = name => data.check_runs.filter(c => c.name === name).sort((a, b) => b.id - a.id)[0];
-  const result = name => latest(name)?.conclusion || UNKNOWN;
-  return { unit: result('Unit tests'), e2e: result('E2E tests'), unit_url: latest('Unit tests')?.html_url || null, e2e_url: latest('E2E tests')?.html_url || null };
+  // Only jobs of the default-branch ci.yml workflow count; a same-named check from another workflow or
+  // app must not be reported as the CI result.
+  const paths = new Map();
+  const fromCi = async check => {
+    if (check.app?.slug !== 'github-actions') return false;
+    const id = String(check.details_url || '').match(/\/actions\/runs\/(\d+)/)?.[1];
+    if (!id) return false;
+    if (!paths.has(id)) paths.set(id, await attempt(async () => (await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: Number(id) })).data.path));
+    return paths.get(id) === '.github/workflows/ci.yml';
+  };
+  const latest = async name => {
+    for (const check of data.check_runs.filter(c => c.name === name).sort((a, b) => b.id - a.id)) if (await fromCi(check)) return check;
+    return undefined;
+  };
+  const unit = await latest('Unit tests'), e2e = await latest('E2E tests');
+  return { unit: unit?.conclusion || UNKNOWN, e2e: e2e?.conclusion || UNKNOWN, unit_url: unit?.html_url || null, e2e_url: e2e?.html_url || null };
 }
 
 async function gates(github, context, sha) {

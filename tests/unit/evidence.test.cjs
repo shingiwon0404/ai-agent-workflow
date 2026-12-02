@@ -21,7 +21,7 @@ function fake({ pulls, commits = {}, files = {}, checkRuns = {}, statuses = {}, 
       }),
     },
     checks: { listForRef: jest.fn(async ({ ref }) => ({ data: { check_runs: checkRuns[ref] || [] } })) },
-    actions: { listWorkflowRuns: 'actions.listWorkflowRuns' },
+    actions: { listWorkflowRuns: 'actions.listWorkflowRuns', getWorkflowRun: jest.fn(async ({ run_id }) => ({ data: { path: run_id === 500 ? '.github/workflows/ci.yml' : '.github/workflows/other.yml' } })) },
   };
   const paginate = jest.fn(async (method, params) => {
     if (method === 'pulls.list') return pulls;
@@ -33,7 +33,8 @@ function fake({ pulls, commits = {}, files = {}, checkRuns = {}, statuses = {}, 
   return { rest, paginate };
 }
 
-const green = [{ id: 1, name: 'Unit tests', conclusion: 'success', html_url: 'https://x/u1' }, { id: 2, name: 'E2E tests', conclusion: 'success', html_url: 'https://x/e1' }];
+const ciRun = { app: { slug: 'github-actions' }, details_url: 'https://github.com/team/app/actions/runs/500/job/1' };
+const green = [{ ...ciRun, id: 1, name: 'Unit tests', conclusion: 'success', html_url: 'https://x/u1' }, { ...ciRun, id: 2, name: 'E2E tests', conclusion: 'success', html_url: 'https://x/e1' }];
 const gateStatuses = [{ context: 'Issue linkage', state: 'success' }, { context: 'Spec first', state: 'success' }, { context: 'Review gate', state: 'success' }];
 
 test('a spec-first PR is reported with its issues, CI, gates, approval and Pages run', async () => {
@@ -41,7 +42,7 @@ test('a spec-first PR is reported with its issues, CI, gates, approval and Pages
     pulls: [pull(1), pull(2, { merged_at: null }), pull(3)],
     commits: { 1: ['s1', 'i1'], 3: ['i3', 's3'] },
     files: { s1: ['docs/specs/issue-101.md'], i1: ['app.js', 'docs/TASKS.md'], i3: ['app.js'], s3: ['docs/specs/issue-103.md'] },
-    checkRuns: { head1: green, head3: [{ id: 1, name: 'Unit tests', conclusion: 'failure' }] },
+    checkRuns: { head1: green, head3: [{ ...ciRun, id: 1, name: 'Unit tests', conclusion: 'failure' }] },
     statuses: { head1: gateStatuses },
     reviews: { 1: [{ user: { login: 'owner' }, state: 'APPROVED', commit_id: 'head1', html_url: 'https://x/r1' }, { user: { login: 'owner' }, state: 'COMMENTED', commit_id: 'head1' }, { user: { login: 'old' }, state: 'APPROVED', commit_id: 'older' }] },
     pagesRuns: [{ id: 9, head_sha: 'merge1', conclusion: 'success' }],
@@ -85,6 +86,21 @@ test('every merged PR is reported, not just the latest hundred', async () => {
   const pulls = Array.from({ length: 120 }, (_, i) => pull(i + 1, { merged_at: '2026-12-01T00:00:00Z' }));
   const { entries } = await collect({ github: fake({ pulls }), context });
   expect(entries).toHaveLength(120);
+});
+
+test('a same-named check from another workflow or app is not reported as CI', async () => {
+  const other = { id: 9, name: 'Unit tests', conclusion: 'success', app: { slug: 'github-actions' }, details_url: 'https://github.com/team/app/actions/runs/777/job/2' };
+  const stranger = { id: 10, name: 'E2E tests', conclusion: 'success', app: { slug: 'some-app' }, details_url: 'https://x/y' };
+  const failed = { ...ciRun, id: 3, name: 'Unit tests', conclusion: 'failure' };
+  const github = fake({ pulls: [pull(13)], checkRuns: { head13: [failed, other, stranger] } });
+  const [entry] = (await collect({ github, context })).entries;
+  expect(entry.ci).toMatchObject({ unit: 'failure', e2e: 'unknown' });
+});
+
+test('a spec without any implementation commit is reported explicitly', async () => {
+  const github = fake({ pulls: [pull(14)], commits: { 14: ['s'] }, files: { s: ['docs/specs/issue-114.md'] } });
+  const [entry] = (await collect({ github, context })).entries;
+  expect(entry.spec_order).toBe('no-implementation-commit');
 });
 
 test('a spec for a different issue does not count, and a PR without commits is unknown', async () => {
