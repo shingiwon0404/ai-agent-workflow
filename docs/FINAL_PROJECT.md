@@ -43,7 +43,7 @@ Actions의 `Evidence report` 워크플로를 main에서 수동 실행하면 병�
 
 - **#16 재실행:** main `3bc0a5a`에서 Issue agent를 이슈 #16으로 실행했다([실행 46832871495](https://github.com/shingiwon0404/ai-agent-workflow/actions/runs/46832871495)). 설계·구현 단계와 하니스 테스트를 거쳐 PR #17이 head `7aeeef3`로 갱신됐고 CI가 통과했다. 독립 리뷰([실행 46835241849](https://github.com/shingiwon0404/ai-agent-workflow/actions/runs/46835241849))는 승인했으며 하니스 증거는 Unit 95·E2E 12였다. 이 PR은 병합하지 않았다.
 - **메타데이터 제거·복구:** PR #17 본문에서 `Closes #16`을 지우자 필수 검사 Issue linkage·Review gate·Spec first가 실패해 병합이 막혔다. 본문을 복구하자 같은 head `7aeeef3`에서 세 검사가 다시 성공해 검사 11/11이 통과했고, 리뷰·하니스 잡은 기존 판정을 재사용해 건너뛰었다.
-- **Pages:** 공개 HTTPS 추가·완료·새로고침·삭제 검증은 #19 / PR #24에서 끝났다.
+- **Pages:** 앱의 공개 HTTPS 추가·완료·새로고침·삭제 검증은 [이슈 #19](https://github.com/shingiwon0404/ai-agent-workflow/issues/19) / [PR #24](https://github.com/shingiwon0404/ai-agent-workflow/pull/24)에서 끝났다. 2026-12-02에 앱 주소가 HTTPS로 응답하는 것을 다시 확인했다. 발표 자료는 아직 만들지 않았으므로 Pages에는 발표 페이지가 없고(`presentation.html` 등은 404) 이 항목은 #21에서 발표 자료를 올린 뒤 확인한다.
 
 ## 아직 증명하지 못한 것
 
