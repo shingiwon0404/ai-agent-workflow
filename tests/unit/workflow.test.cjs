@@ -54,6 +54,14 @@ test('automatic review privileges run only trusted code and the reviewer is read
   }
 });
 
+test('official CI tests the reviewed PR head, not the synthetic merge commit', () => {
+  const ci = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8'));
+  for (const job of Object.values(ci.jobs)) {
+    const checkout = job.steps.find(s => s.uses?.startsWith('actions/checkout'));
+    expect(checkout.with.ref).toBe('${{ github.event.pull_request.head.sha || github.sha }}');
+  }
+});
+
 test('candidate code runs only in the read-only trusted harness job before the AI review', () => {
   const review = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/review-one.yml'), 'utf8'));
   const tests = review.jobs.tests;

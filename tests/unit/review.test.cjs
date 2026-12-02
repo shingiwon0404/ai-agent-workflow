@@ -189,6 +189,9 @@ test('mandatory CI is the latest official ci.yml run with both jobs and reports 
   await expect(ciState(github, context, 'head')).resolves.toBe('failure');
   actions.state.expired = true;
   await expect(ciState(github, context, 'head')).resolves.toBe('success');
+  // Reports that GitHub has already removed from the listing do not block an unchanged, passing PR.
+  actions.listWorkflowRunArtifacts.mockResolvedValue({ data: { artifacts: [] } });
+  await expect(ciState(github, context, 'head')).resolves.toBe('success');
 });
 
 test('only default-branch review workflow runs can supply a cached verdict', async () => {
