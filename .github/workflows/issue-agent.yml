@@ -8,6 +8,16 @@ on:
         description: Open issue number to retry
         required: true
         type: string
+      release_branch:
+        description: Manual bot-authored release branch (empty runs the normal coding agent).
+        required: false
+        default: ''
+        type: string
+      expected_sha:
+        description: Exact release branch SHA.
+        required: false
+        default: ''
+        type: string
 concurrency:
   group: issue-agent-${{ github.event.issue.number || inputs.issue_number }}
   cancel-in-progress: false
@@ -17,6 +27,7 @@ permissions:
   pull-requests: read
 jobs:
   design:
+    if: inputs.release_branch == ''
     name: Design issue
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -421,3 +432,52 @@ jobs:
             const url = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const result = process.env.PR_URL ? `Pull request: ${process.env.PR_URL}` : 'Pull request creation failed; check the run logs and retry.';
             await require('./automation/comments.cjs').status(github, context, Number(process.env.ISSUE_NUMBER), `${result}\n\nUnit: ${process.env.UNIT_RESULT}; E2E: ${process.env.E2E_RESULT}; CI dispatch: ${process.env.DISPATCH_RESULT}. [Run](${url})`);
+
+  release_pr:
+    if: github.event_name == 'workflow_dispatch' && inputs.release_branch != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: write
+      actions: write
+    outputs:
+      number: ${{ steps.publish.outputs.number }}
+    steps:
+      - id: publish
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea
+        env:
+          BRANCH: ${{ inputs.release_branch }}
+          SHA: ${{ inputs.expected_sha }}
+          ISSUE: ${{ inputs.issue_number }}
+        with:
+          script: |
+            const number = Number(process.env.ISSUE), base = context.payload.repository.default_branch;
+            if (!Number.isSafeInteger(number) || number < 1 || !/^[a-f0-9]{40}$/.test(process.env.SHA)) throw new Error('Registered issue and SHA required.');
+            const initial = number === 19 && context.ref === 'refs/heads/maintenance/issue-19-pages-release' && context.sha === process.env.SHA;
+            if (context.ref !== `refs/heads/${base}` && !initial) throw new Error('Release publication must use main, except the initial Pages release.');
+            const {data: issue} = await github.rest.issues.get({...context.repo,issue_number:number});
+            if (issue.state !== 'open' || issue.pull_request) throw new Error('Open work issue required.');
+            const {data: ref} = await github.rest.git.getRef({...context.repo,ref:`heads/${process.env.BRANCH}`});
+            if (ref.object.sha !== process.env.SHA) throw new Error('Branch SHA changed.');
+            const matches = await github.paginate(github.rest.pulls.list,{...context.repo,head:`${context.repo.owner}:${process.env.BRANCH}`,base,state:'all',per_page:100});
+            if (matches.some(p=>p.state==='closed')) throw new Error('Closed PR is not reopened.');
+            let pull = matches.find(p=>p.state==='open');
+            if (pull && pull.user.login === context.repo.owner) throw new Error('Use a new branch and let the bot create the maintenance PR so the owner can review it.');
+            if (!pull) pull = (await github.rest.pulls.create({...context.repo,head:process.env.BRANCH,base,title:`Release: ${issue.title}`,body:`Closes #${number}\n\nDesign: docs/specs/issue-${number}.md was committed before implementation. Exact release SHA: ${process.env.SHA}.\n\nUnit/E2E and independent review are required. Native owner approval and owner-only main updates remain enforced. The broader workflow expansion remains held in PR #22.`})).data;
+            core.setOutput('number',String(pull.number));
+            await github.rest.actions.createWorkflowDispatch({...context.repo,workflow_id:'ci.yml',ref:process.env.BRANCH});
+  release_review:
+    needs: release_pr
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+      statuses: write
+      checks: read
+      actions: read
+    uses: ./.github/workflows/review-one.yml
+    with:
+      number: ${{ needs.release_pr.outputs.number }}
+      sha: ${{ inputs.expected_sha }}
+    secrets: inherit

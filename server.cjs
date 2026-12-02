@@ -10,10 +10,13 @@ const files = {
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
 };
 const port = Number(process.env.PORT || 3000);
+const basePath = (process.env.BASE_PATH || '').replace(/\/$/, '');
 
 http.createServer((request, response) => {
   const pathname = new URL(request.url, 'http://localhost').pathname;
-  const file = files[pathname];
+  if (basePath && pathname === basePath) { response.writeHead(308, {Location: `${basePath}/`}).end(); return; }
+  if (basePath && !pathname.startsWith(`${basePath}/`)) { response.writeHead(404).end('Not found'); return; }
+  const file = files[basePath ? pathname.slice(basePath.length) : pathname];
   if (request.method !== 'GET' || !file) {
     response.writeHead(404).end('Not found');
     return;

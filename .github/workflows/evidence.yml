@@ -1,0 +1,35 @@
+name: Evidence report
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  pull-requests: read
+  actions: read
+  issues: read
+  checks: read
+  statuses: read
+jobs:
+  report:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea
+        with:
+          script: |
+            const fs = require('node:fs');
+            const evidence = require('./automation/evidence.cjs');
+            const report = await evidence.collect({ github, context });
+            fs.mkdirSync('evidence', { recursive: true });
+            fs.writeFileSync('evidence/evidence-report.json', JSON.stringify(report, null, 2));
+            fs.writeFileSync('evidence/evidence-report.md', evidence.toMarkdown(report));
+            await core.summary.addRaw(evidence.toMarkdown(report)).write();
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: evidence-report-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evidence
+          retention-days: 14
