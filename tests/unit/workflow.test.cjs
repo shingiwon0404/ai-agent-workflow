@@ -156,3 +156,9 @@ test('dispatch runs CI for an unchanged issue and the verified branch', async ()
   await execute(dispatchStep, github, { setOutput: jest.fn() });
   expect(github.rest.actions.createWorkflowDispatch).toHaveBeenCalledWith({ ...context.repo, workflow_id: 'ci.yml', ref: 'ai/issue-3' });
 });
+
+test('the release PR body names the real protection and does not claim owner-only main updates', () => {
+  const text = fs.readFileSync(path.join(root, '.github/workflows/issue-agent.yml'), 'utf8');
+  expect(text).not.toMatch(/owner-only/i);
+  expect(text).toContain('Required checks and one native CODEOWNERS approval remain enforced, and the owner merges personally.');
+});

@@ -354,3 +354,9 @@ test('dependency configuration including a new .npmrc counts as a tooling change
   files.head['.npmrc'] = 'registry';
   await expect(toolingChanged(github, context, pull)).resolves.toBe(true);
 });
+
+test('the reviewer prompt names the checks and CODEOWNERS approval as the boundary, not owner-only updates', () => {
+  const text = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../automation/review.cjs'), 'utf8');
+  expect(text).not.toMatch(/owner-only/i);
+  expect(text).toContain('required checks (Unit tests, E2E tests, Issue linkage, Spec first, Review gate) plus one native CODEOWNERS approval');
+});

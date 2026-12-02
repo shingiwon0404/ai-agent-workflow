@@ -464,7 +464,7 @@ jobs:
             if (matches.some(p=>p.state==='closed')) throw new Error('Closed PR is not reopened.');
             let pull = matches.find(p=>p.state==='open');
             if (pull && pull.user.login === context.repo.owner) throw new Error('Use a new branch and let the bot create the maintenance PR so the owner can review it.');
-            if (!pull) pull = (await github.rest.pulls.create({...context.repo,head:process.env.BRANCH,base,title:`Release: ${issue.title}`,body:`Closes #${number}\n\nDesign: docs/specs/issue-${number}.md was committed before implementation. Exact release SHA: ${process.env.SHA}.\n\nUnit/E2E and independent review are required. Native owner approval and owner-only main updates remain enforced. The broader workflow expansion remains held in PR #22.`})).data;
+            if (!pull) pull = (await github.rest.pulls.create({...context.repo,head:process.env.BRANCH,base,title:`Release: ${issue.title}`,body:`Closes #${number}\n\nDesign: docs/specs/issue-${number}.md was committed before implementation. Exact release SHA: ${process.env.SHA}.\n\nUnit/E2E and independent review are required. Required checks and one native CODEOWNERS approval remain enforced, and the owner merges personally. The broader workflow expansion remains held in PR #22.`})).data;
             core.setOutput('number',String(pull.number));
             await github.rest.actions.createWorkflowDispatch({...context.repo,workflow_id:'ci.yml',ref:process.env.BRANCH});
   release_review:
