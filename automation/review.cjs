@@ -183,7 +183,11 @@ async function ciState(github, context, sha) {
   const unit = data.artifacts.find(a => a.name === `unit-report-${latest.id}`), e2e = data.artifacts.find(a => a.name === `e2e-report-${latest.id}`);
   // Reports are checked while they still exist; once expired or removed, the successful jobs plus the
   // fresh harness evidence carry the proof, so a missing report must not block an unchanged PR.
-  if (unit && e2e && !unit.expired && !e2e.expired && !ciReportsPassed(await artifactJSON(github, context, unit, 'unit-results.json'), await artifactJSON(github, context, e2e, 'e2e-results.json'))) return 'failure';
+  // A fresh run must still provide both reports; only a run older than the retention window may lack them.
+  const aged = Date.now() - new Date(latest.created_at || 0).getTime() > 14 * 24 * 3600 * 1000;
+  const present = unit && e2e && !unit.expired && !e2e.expired;
+  if (!present && !aged && !(unit?.expired && e2e?.expired)) return 'failure';
+  if (present && !ciReportsPassed(await artifactJSON(github, context, unit, 'unit-results.json'), await artifactJSON(github, context, e2e, 'e2e-results.json'))) return 'failure';
   return 'success';
 }
 

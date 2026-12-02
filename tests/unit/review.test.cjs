@@ -192,6 +192,11 @@ test('mandatory CI is the latest official ci.yml run with both jobs and reports 
   // Reports that GitHub has already removed from the listing do not block an unchanged, passing PR.
   actions.listWorkflowRunArtifacts.mockResolvedValue({ data: { artifacts: [] } });
   await expect(ciState(github, context, 'head')).resolves.toBe('success');
+  // ...but a fresh run that is missing a report (or both) never passes.
+  actions.state.runs = [{ ...actions.state.runs[0], created_at: new Date().toISOString() }];
+  await expect(ciState(github, context, 'head')).resolves.toBe('failure');
+  actions.listWorkflowRunArtifacts.mockResolvedValue({ data: { artifacts: [{ id: 31, name: `unit-report-${actions.state.runs[0].id}`, expired: false }] } });
+  await expect(ciState(github, context, 'head')).resolves.toBe('failure');
 });
 
 test('only default-branch review workflow runs can supply a cached verdict', async () => {
