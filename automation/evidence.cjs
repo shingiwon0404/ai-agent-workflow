@@ -55,10 +55,17 @@ async function checks(github, context, sha) {
     const id = String(check.details_url || '').match(/\/actions\/runs\/(\d+)/)?.[1];
     if (!id) return false;
     if (!paths.has(id)) paths.set(id, await attempt(async () => (await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: Number(id) })).data.path));
-    return paths.get(id) === '.github/workflows/ci.yml';
+    const path = paths.get(id);
+    return path === UNKNOWN ? UNKNOWN : path === '.github/workflows/ci.yml';
   };
+  // A candidate whose workflow cannot be resolved might be the real newest CI job, so the result is
+  // unknown rather than an older passing check.
   const latest = async name => {
-    for (const check of data.check_runs.filter(c => c.name === name).sort((a, b) => b.id - a.id)) if (await fromCi(check)) return check;
+    for (const check of data.check_runs.filter(c => c.name === name).sort((a, b) => b.id - a.id)) {
+      const verdict = await fromCi(check);
+      if (verdict === UNKNOWN) return undefined;
+      if (verdict) return check;
+    }
     return undefined;
   };
   const unit = await latest('Unit tests'), e2e = await latest('E2E tests');
@@ -106,6 +113,7 @@ async function collect({ github, context }) {
 }
 
 const cell = value => String(value ?? UNKNOWN).replace(/[\r\n|\s]+/g, ' ').trim() || UNKNOWN;
+const literal = value => cell(value).replace(/[\\`*_{}[\]()<>#+!~&-]/g, ch => `\\${ch}`);
 const link = (text, url) => url ? `[${cell(text)}](${cell(url).replace(/[()\s]/g, '')})` : cell(text);
 const ci = value => value === UNKNOWN ? UNKNOWN : `${link(`Unit ${value.unit}`, value.unit_url)} / ${link(`E2E ${value.e2e}`, value.e2e_url)}`;
 const gate = value => value === UNKNOWN ? UNKNOWN : `${value.issueLinkage}/${value.specFirst}/${value.reviewGate}`;
@@ -117,7 +125,7 @@ const specCell = (repo, e) => e.spec_order === UNKNOWN || !e.spec_commit ? cell(
 const approvalCell = value => Array.isArray(value) ? value.map(a => link(a.login, a.url)).join(', ') : cell(value);
 
 function toMarkdown(report) {
-  const rows = report.entries.map(e => `| ${link(`#${e.number}`, e.url)} | ${cell(e.title)} | ${issueCell(report.repository, e.issues)} | ${specCell(report.repository, e)} | ${ci(e.ci)} | ${cell(gate(e.gates))} | ${approvalCell(e.approvals)} | ${cell(e.merged_at)} | ${pages(e.pages)} |`);
+  const rows = report.entries.map(e => `| ${link(`#${e.number}`, e.url)} | ${literal(e.title)} | ${issueCell(report.repository, e.issues)} | ${specCell(report.repository, e)} | ${ci(e.ci)} | ${cell(gate(e.gates))} | ${approvalCell(e.approvals)} | ${cell(e.merged_at)} | ${pages(e.pages)} |`);
   return [`# Evidence report — ${cell(report.repository)}`, '', `Generated ${cell(report.generated_at)} from GitHub data for merged pull requests into \`${cell(report.base)}\`. Values shown as \`unknown\` could not be read or had no matching record.`, '',
     '| PR | Title | Issues | Spec order | Unit/E2E | Linkage/Spec/Review | Approvals | Merged | Pages |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- |', ...rows, ''].join('\n');
 }
