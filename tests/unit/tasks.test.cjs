@@ -79,7 +79,10 @@ test('removes only completed tasks while preserving survivor order and input', (
     Object.freeze({ id: 'd', title: 'D', completed: 'true' }),
   ]);
 
-  expect(removeCompletedTasks(tasks)).toEqual([tasks[1], tasks[3]]);
+  const remaining = removeCompletedTasks(tasks);
+  expect(remaining).toHaveLength(2);
+  expect(remaining[0]).toBe(tasks[1]);
+  expect(remaining[1]).toBe(tasks[3]);
 });
 
 test('returns a new array for empty, fully completed and fully incomplete lists', () => {

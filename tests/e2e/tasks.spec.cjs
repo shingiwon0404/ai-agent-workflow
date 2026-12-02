@@ -235,7 +235,7 @@ test('updates total and remaining counts across edits and reload', async ({ page
 });
 
 test('clears completed tasks, persists the result and returns keyboard focus to the input', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('./');
   const clear = page.getByRole('button', { name: '완료한 일 삭제' });
   const input = page.getByLabel('새 할 일');
   const total = page.locator('#task-count');
@@ -290,7 +290,7 @@ test('clears completed tasks, persists the result and returns keyboard focus to 
 });
 
 test('enables bulk deletion for stored completed tasks and disables it after individual deletion', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('./');
   await page.evaluate(() => localStorage.setItem('small-steps.tasks.v1', JSON.stringify([
     { id: 'done', title: '완료한 작업', completed: true },
     { id: 'open', title: '남은 작업', completed: false },
@@ -302,4 +302,36 @@ test('enables bulk deletion for stored completed tasks and disables it after ind
   await page.getByRole('button', { name: '완료한 작업 삭제' }).click();
   await expect(clear).toBeDisabled();
   await expect(page.getByRole('checkbox', { name: '남은 작업' })).not.toBeChecked();
+});
+
+test('backs up a recovered list before saving bulk deletion', async ({ page }) => {
+  const key = 'small-steps.tasks.v1';
+  const first = { id: 'first', title: '메일 보내기', completed: false };
+  const last = { id: 'last', title: '책 읽기', completed: false };
+  const raw = JSON.stringify([
+    first,
+    { id: 'done', title: '장보기', completed: true },
+    null,
+    { id: last.id, title: last.title },
+  ]);
+  await page.goto('./');
+  await page.evaluate(({ key, raw }) => localStorage.setItem(key, raw), { key, raw });
+  await page.reload();
+
+  const clear = page.getByRole('button', { name: '완료한 일 삭제' });
+  await expect(page.getByRole('status')).toContainText('다음 저장 전에 원본을 백업');
+  await clear.click();
+  await expect(page.getByRole('status')).toContainText('손상된 원본을 백업했어요');
+  expect(await page.evaluate(key => ({
+    saved: JSON.parse(localStorage.getItem(key)),
+    backups: Object.keys(localStorage)
+      .filter(entry => entry.startsWith(`${key}.recovery.`))
+      .map(entry => localStorage.getItem(entry)),
+  }), key)).toEqual({ saved: [first, last], backups: [raw] });
+
+  await page.reload();
+  await expect(page.getByRole('listitem').locator('.task-title')).toHaveText([first.title, last.title]);
+  await expect(page.locator('#task-count')).toHaveText('2개');
+  await expect(page.locator('#remaining-count')).toHaveText('남은 일 2개');
+  await expect(clear).toBeDisabled();
 });
