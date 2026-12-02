@@ -59,7 +59,9 @@ test('candidate code runs only in the read-only trusted harness job before the A
   const tests = review.jobs.tests;
   expect(tests.permissions).toEqual({ contents: 'read' });
   expect(JSON.stringify(tests)).not.toMatch(/secrets\./);
-  expect(tests.steps[0].with).toMatchObject({ ref: '${{ github.event.repository.default_branch }}', path: 'trusted', 'persist-credentials': false });
+  // The trusted tree is pinned to the exact base the evidence is labelled with, not the moving default branch.
+  expect(tests.steps[0].with).toMatchObject({ ref: '${{ needs.prepare.outputs.base }}', path: 'trusted', 'persist-credentials': false });
+  expect(fs.readFileSync(path.join(root, 'automation/test-harness.sh'), 'utf8')).toContain('git -C "$TRUSTED" rev-parse HEAD)" = "$BASE"');
   expect(tests.steps[1].with).toMatchObject({ ref: '${{ inputs.sha }}', path: 'candidate', 'persist-credentials': false });
   expect(tests.steps.find(s => s.uses?.startsWith('actions/setup-node')).with.cache).toBeUndefined();
   expect(tests.steps.find(s => s.run?.includes('test-harness.sh')).run).toMatch(/^bash trusted\/automation\/test-harness\.sh /);

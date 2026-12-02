@@ -277,6 +277,20 @@ test('publication fails closed for missing evidence and for a changed base', asy
   expect(github.rest.repos.createCommitStatus).toHaveBeenLastCalledWith(expect.objectContaining({ state: 'failure', description: 'Review metadata/base/requirements changed.' }));
 });
 
+test('publication rechecks owner approval for tooling changes after the review ran', async () => {
+  const github = gateGithub();
+  const actions = github.rest.actions;
+  const specData = (await github.rest.repos.getContent({})).data;
+  github.rest.repos.getContent.mockImplementation(async ({ path, ref }) => (
+    ['package.json', 'package-lock.json', '.npmrc', '.github/workflows/ci.yml'].includes(path) ? { data: { sha: ref === 'head' ? 'changed' : 'base' } } : { data: specData }));
+  github.paginate.mockImplementation(ciPaginate(actions, async method => method === github.rest.pulls.listReviews ? [] : [{ sha: 'design' }, { sha: 'code' }]));
+  const { identity } = await validate({ github, context, number: 4, sha: 'head' });
+  const snapshot = { number: 4, sha: 'head', base: BASE, identity };
+  const verdict = { approved: true, summary: 'Requirements, implementation and assertions match with no blocking defect.', findings: [] };
+  await publish({ github, context, snapshot, verdict, evidence: { ...evidence(), sha: 'head' } });
+  expect(github.rest.repos.createCommitStatus).toHaveBeenLastCalledWith(expect.objectContaining({ state: 'failure', description: expect.stringContaining('need owner approval') }));
+});
+
 test('dependency configuration including a new .npmrc counts as a tooling change', async () => {
   const { toolingChanged } = require('../../automation/review.cjs');
   const files = { main: { 'package.json': 'p', 'package-lock.json': 'l', '.github/workflows/ci.yml': 'c' }, head: { 'package.json': 'p', 'package-lock.json': 'l', '.github/workflows/ci.yml': 'c' } };

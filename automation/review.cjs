@@ -91,13 +91,13 @@ async function validate({ github, context, number, sha }) {
 
 // Unit dependencies come from the candidate lockfile and the official CI definition from the candidate
 // branch; changing either needs owner approval at this head.
-async function toolingChanged(github, context, pull) {
+async function toolingChanged(github, context, pull, baseRef = context.payload.repository.default_branch) {
   const blob = async (path, ref) => {
     try { return (await github.rest.repos.getContent({ ...context.repo, path, ref })).data.sha; }
     catch (e) { if (e.status === 404) return null; throw e; }
   };
   for (const file of ['package.json', 'package-lock.json', '.npmrc', '.github/workflows/ci.yml']) {
-    if (await blob(file, context.payload.repository.default_branch) !== await blob(file, pull.head.sha)) return true;
+    if (await blob(file, baseRef) !== await blob(file, pull.head.sha)) return true;
   }
   return false;
 }
@@ -244,7 +244,9 @@ async function publish({ github, context, snapshot, verdict, evidence, failure }
     const review = await reviews(github, context, current.pull);
     const tests = evidence ? evaluateEvidence(evidence, { sha: snapshot.sha, base: snapshot.base, ownerApproved: review.owner }) : { ok: false, reason: 'Trusted harness produced no evidence.' };
     const ci = await ciState(github, context, snapshot.sha);
-    const blocked = failure || (review.requested ? 'Current reviewer requested changes.' : !tests.ok ? tests.reason : ci !== 'success' ? `Mandatory Unit/E2E CI is ${ci === 'failure' ? 'failing' : 'not complete'}.` : null);
+    // The owner approval that allowed tooling changes in prepare must still hold at publication.
+    const toolingBlocked = !review.owner && await toolingChanged(github, context, current.pull, snapshot.base);
+    const blocked = failure || (review.requested ? 'Current reviewer requested changes.' : toolingBlocked ? 'Dependency or CI definition changes need owner approval at this head.' : !tests.ok ? tests.reason :ci !== 'success' ? `Mandatory Unit/E2E CI is ${ci === 'failure' ? 'failing' : 'not complete'}.` : null);
     if (blocked) { await status(github, context, snapshot.sha, 'Review gate', 'failure', blocked); return; }
     verdict = validVerdict(verdict);
     await status(github, context, snapshot.sha, 'Review gate', verdict.approved ? 'success' : 'failure', `${verdict.approved ? 'AI' : 'Rejected'}:${snapshot.identity}`);

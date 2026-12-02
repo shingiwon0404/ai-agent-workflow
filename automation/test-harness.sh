@@ -25,6 +25,7 @@ set -euo pipefail
 TRUSTED=$(realpath "$1"); CANDIDATE=$(realpath "$2"); OUT=$3; SHA=$4; BASE=$5
 [[ "$SHA" =~ ^[0-9a-f]{40}$ && "$BASE" =~ ^[0-9a-f]{40}$ ]] || { echo 'Exact 40-character head/base SHAs required.' >&2; exit 2; }
 test "$(git -C "$CANDIDATE" rev-parse HEAD)" = "$SHA" || { echo 'Candidate checkout is not the reviewed head.' >&2; exit 2; }
+test "$(git -C "$TRUSTED" rev-parse HEAD)" = "$BASE" || { echo 'Trusted checkout is not the prepared base.' >&2; exit 2; }
 git -C "$CANDIDATE" merge-base --is-ancestor "$BASE" "$SHA" || { echo 'Candidate head does not contain the current base; update the branch.' >&2; exit 3; }
 
 RUN=/opt/review-harness
