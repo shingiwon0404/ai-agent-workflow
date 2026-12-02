@@ -8,7 +8,7 @@ const SHA = 'a'.repeat(40);
 const context = { repo: { owner: 'team', repo: 'app' }, runId: 7, payload: { repository: { default_branch: 'main' } } };
 const START = '2026-01-01T00:00:00Z';
 const pull = (over = {}) => ({ number: 5, state: 'open', base: { ref: 'main' }, head: { ref: 'ai/issue-3', repo: { full_name: 'team/app' } }, ...over });
-function setup({ pulls = [pull()], runs = [[{ id: 9, head_sha: SHA, status: 'completed', created_at: '2026-01-01T00:05:00Z' }]], sha = SHA } = {}) {
+function setup({ pulls = [pull()], runs = [[{ id: 9, head_sha: SHA, status: 'completed', head_branch: 'ai/issue-3', created_at: '2026-01-01T00:05:00Z' }]], sha = SHA } = {}) {
   let call = 0;
   const github = { rest: {
     actions: {
@@ -31,9 +31,9 @@ test('dispatches the review on main with the PR number and tested SHA once CI co
 });
 
 test('waits while CI is queued or in progress and ignores older or other-SHA runs', async () => {
-  const stale = { id: 99, head_sha: SHA, status: 'completed', created_at: '2025-12-31T00:00:00Z' };
-  const other = { id: 98, head_sha: 'b'.repeat(40), status: 'completed', created_at: '2026-01-01T00:06:00Z' };
-  const pending = { id: 9, head_sha: SHA, status: 'in_progress', created_at: '2026-01-01T00:05:00Z' };
+  const stale = { id: 99, head_branch: 'ai/issue-3', head_sha: SHA, status: 'completed', created_at: '2025-12-31T00:00:00Z' };
+  const other = { id: 98, head_branch: 'ai/issue-3', head_sha: 'b'.repeat(40), status: 'completed', created_at: '2026-01-01T00:06:00Z' };
+  const pending = { id: 9, head_branch: 'ai/issue-3', head_sha: SHA, status: 'in_progress', created_at: '2026-01-01T00:05:00Z' };
   const env = setup({ runs: [[stale, other], [pending, stale], [{ ...pending, status: 'completed' }, stale]] });
   await run(env);
   expect(env.sleep).toHaveBeenCalledTimes(2);
@@ -86,4 +86,28 @@ test('workflow wires both wake jobs to default-branch code with minimal permissi
     expect(job.steps[1].with.script).toContain("automation/wake-review.cjs");
   }
   expect(workflow.jobs.wake_review.if).toContain("needs.publish.outputs.dispatched == 'true'");
+});
+
+test('ignores a same-SHA completed dispatch on another branch', async () => {
+  const foreign = { id: 50, head_branch: 'other', head_sha: SHA, status: 'completed', created_at: '2026-01-01T00:04:00Z' };
+  const ours = { id: 9, head_branch: 'ai/issue-3', head_sha: SHA, status: 'in_progress', created_at: '2026-01-01T00:05:00Z' };
+  const env = setup({ runs: [[foreign, ours], [foreign, { ...ours, status: 'completed' }]] });
+  await run(env);
+  expect(env.sleep).toHaveBeenCalledTimes(1);
+  expect(env.github.rest.actions.createWorkflowDispatch).toHaveBeenCalledTimes(1);
+});
+
+test('revalidates the PR and branch right before dispatching and skips a deleted branch quietly', async () => {
+  const closed = setup();
+  closed.github.rest.pulls.list.mockResolvedValueOnce({ data: [pull()] }).mockResolvedValueOnce({ data: [] });
+  await run(closed);
+  expect(closed.github.rest.actions.createWorkflowDispatch).not.toHaveBeenCalled();
+  const deleted = setup();
+  deleted.github.rest.git.getRef.mockRejectedValue(Object.assign(new Error('Not Found'), { status: 404 }));
+  await run(deleted);
+  expect(deleted.github.rest.actions.createWorkflowDispatch).not.toHaveBeenCalled();
+  expect(deleted.core.notice).toHaveBeenCalledWith(expect.stringContaining('deleted'));
+  const broken = setup();
+  broken.github.rest.git.getRef.mockRejectedValue(Object.assign(new Error('boom'), { status: 500 }));
+  await expect(run(broken)).rejects.toThrow('boom');
 });

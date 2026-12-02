@@ -7,22 +7,32 @@ async function wake({ github, context, core, branch, sha, number, sleep = defaul
   const notice = message => core.notice(`Review wake-up skipped: ${message}`);
   if (!branch || !/^[a-f0-9]{40}$/.test(sha || '')) throw new Error('Branch and exact SHA required.');
   const started = new Date((await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: context.runId })).data.run_started_at).getTime();
-  const pull = number
-    ? (await github.rest.pulls.get({ ...context.repo, pull_number: Number(number) })).data
-    : (await github.rest.pulls.list({ ...context.repo, head: `${context.repo.owner}:${branch}`, base: main, state: 'open', per_page: 2 })).data[0];
-  if (!pull || pull.state !== 'open' || pull.base.ref !== main || pull.head.ref !== branch || pull.head.repo?.full_name !== `${context.repo.owner}/${context.repo.repo}`) return notice('no open same-repository PR for the branch.');
+  const findPull = async () => {
+    const pull = number
+      ? (await github.rest.pulls.get({ ...context.repo, pull_number: Number(number) })).data
+      : (await github.rest.pulls.list({ ...context.repo, head: `${context.repo.owner}:${branch}`, base: main, state: 'open', per_page: 2 })).data[0];
+    return pull?.state === 'open' && pull.base.ref === main && pull.head.ref === branch && pull.head.repo?.full_name === `${context.repo.owner}/${context.repo.repo}` ? pull : null;
+  };
+  // A deleted branch is a quiet skip, not a failed job.
+  const headSha = async () => {
+    try { return (await github.rest.git.getRef({ ...context.repo, ref: `heads/${branch}` })).data.object.sha; }
+    catch (e) { if (e.status === 404) return null; throw e; }
+  };
+  if (!await findPull()) return notice('no open same-repository PR for the branch.');
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    const ref = await github.rest.git.getRef({ ...context.repo, ref: `heads/${branch}` });
-    if (ref.data.object.sha !== sha) return notice('the branch moved after the tested commit.');
+    if (await headSha() !== sha) return notice('the branch moved or was deleted after the tested commit.');
     const runs = (await github.rest.actions.listWorkflowRuns({ ...context.repo, workflow_id: 'ci.yml', head_sha: sha, event: 'workflow_dispatch', per_page: 20 })).data.workflow_runs;
-    const ci = runs.filter(r => r.head_sha === sha && new Date(r.created_at).getTime() >= started).sort((a, b) => b.id - a.id)[0];
+    const ci = runs.filter(r => r.head_sha === sha && r.head_branch === branch && new Date(r.created_at).getTime() >= started).sort((a, b) => b.id - a.id)[0];
     if (ci?.status === 'completed') break;
     if (Date.now() >= deadline) return notice('CI did not complete in time; the scheduled review will pick it up.');
     await sleep(intervalMs);
   }
-  await github.rest.actions.createWorkflowDispatch({ ...context.repo, workflow_id: 'pr-review.yml', ref: main, inputs: { pull_number: String(pull.number), expected_sha: sha } });
-  core.notice(`Dispatched the automatic review for PR #${pull.number} at ${sha.slice(0, 7)}.`);
+  // Revalidate immediately before dispatching: the PR may have closed or the branch moved while waiting.
+  const current = await findPull();
+  if (!current || await headSha() !== sha) return notice('the PR closed or the branch changed while waiting for CI.');
+  await github.rest.actions.createWorkflowDispatch({ ...context.repo, workflow_id: 'pr-review.yml', ref: main, inputs: { pull_number: String(current.number), expected_sha: sha } });
+  core.notice(`Dispatched the automatic review for PR #${current.number} at ${sha.slice(0, 7)}.`);
 }
 
 module.exports = { wake };
