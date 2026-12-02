@@ -180,7 +180,13 @@ async function ciState(github, context, sha) {
   const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, { ...context.repo, run_id: latest.id, filter: 'latest', per_page: 100 });
   for (const name of ['Unit tests', 'E2E tests']) if (jobs.find(j => j.name === name)?.conclusion !== 'success') return 'failure';
   const { data } = await github.rest.actions.listWorkflowRunArtifacts({ ...context.repo, run_id: latest.id, per_page: 100 });
-  const unit = data.artifacts.find(a => a.name === `unit-report-${latest.id}`), e2e = data.artifacts.find(a => a.name === `e2e-report-${latest.id}`);
+  // Each report belongs to the attempt of the job that produced it; after a partial rerun the two
+  // successful jobs can come from different attempts. Older runs used names without an attempt.
+  const report = (prefix, job) => {
+    const attempt = jobs.find(j => j.name === job).run_attempt ?? latest.run_attempt;
+    return data.artifacts.find(a => a.name === `${prefix}-${latest.id}-${attempt}`) || data.artifacts.find(a => a.name === `${prefix}-${latest.id}`);
+  };
+  const unit = report('unit-report', 'Unit tests'), e2e = report('e2e-report', 'E2E tests');
   // Reports are checked while they still exist; once expired or removed, the successful jobs plus the
   // fresh harness evidence carry the proof, so a missing report must not block an unchanged PR.
   // A fresh run must still provide both reports; only a run older than the retention window may lack them.

@@ -62,6 +62,17 @@ test('official CI tests the reviewed PR head, not the synthetic merge commit', (
   }
 });
 
+test('CI report artifacts are attempt-specific and activation wiring is in place', () => {
+  const ci = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8'));
+  const names = Object.values(ci.jobs).flatMap(job => job.steps.filter(s => s.uses?.startsWith('actions/upload-artifact')).map(s => s.with.name));
+  expect(names.length).toBeGreaterThan(0);
+  for (const name of names) expect(name).toMatch(/\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}$/);
+  const trigger = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/pr-review.yml'), 'utf8'));
+  expect(trigger.jobs.validate.uses).toBe('./.github/workflows/review-one.yml');
+  expect(workflow.jobs.release_review.uses).toBe('./.github/workflows/review-one.yml');
+  expect(workflow.jobs.release_review.needs).toBe('release_pr');
+});
+
 test('candidate code runs only in the read-only trusted harness job before the AI review', () => {
   const review = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/review-one.yml'), 'utf8'));
   const tests = review.jobs.tests;
