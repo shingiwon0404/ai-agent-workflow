@@ -31,7 +31,6 @@
 ## 운영 규칙
 
 - main은 PR로만 바뀌고 Unit tests, E2E tests, Issue linkage, Spec first, Review gate와 네이티브 코드소유자 승인 1개가 필요하다. 관리자 우회는 허용하지 않는다.
-- 소유자만 병합하도록 제한하던 ruleset의 "Restrict updates"는 2026-12-02에 껐다. 이 규칙은 요건을 다 채워도 병합 때마다 우회 확인이 필요했고, 같은 기능을 필수 검사·승인 규칙이 이미 보장한다. 이후 병합은 우회 없이 일반 Merge 버튼으로 한다.
 - PR 작성자가 봇이므로 소유자의 승인이 유효하다. 소유자는 PR 화면에서 직접 승인하고, 에이전트는 승인을 대신하지 않는다.
 - 수동 유지보수 PR은 설계 문서를 먼저 커밋한 뒤 Issue agent를 main에서 실행해 봇 PR로 만든다.
 - 자동 리뷰의 동작은 [자동 PR 리뷰 운영](AUTOMATIC_REVIEW.md), 설정과 실패 처리는 [운영 안내](OPERATIONS.md)를 따른다.

@@ -6,6 +6,8 @@ permissions:
   pull-requests: read
   actions: read
   issues: read
+  checks: read
+  statuses: read
 jobs:
   report:
     if: github.ref == 'refs/heads/main'

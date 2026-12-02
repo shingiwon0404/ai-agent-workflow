@@ -20,7 +20,7 @@
 
 ## 병합
 
-Unit tests, E2E tests, Issue linkage, Spec first, Review gate와 네이티브 CODEOWNERS 승인 1개가 필수다. main은 PR 병합으로만 바뀌고 관리자 우회는 허용하지 않는다. 병합 권한자를 제한하던 "Restrict updates"는 소유자 결정으로 2026-12-02에 껐으며, 소유자의 통제는 위 CODEOWNERS 승인 요건으로 유지한다(변경 이력: [운영 안내](OPERATIONS.md)). 공유 Actions 봇 상태만으로 소유자 승인을 대신할 수 없다. 병합 이력은 `Evidence report` 워크플로가 만드는 보고서(artifact)로 확인할 수 있다([최종 프로젝트](FINAL_PROJECT.md)).
+Unit tests, E2E tests, Issue linkage, Spec first, Review gate와 네이티브 CODEOWNERS 승인 1개가 필수다. main은 PR 병합으로만 바뀌고 관리자 우회는 허용하지 않는다. 공유 Actions 봇 상태만으로 소유자 승인을 대신할 수 없다. 병합 이력은 `Evidence report` 워크플로가 만드는 보고서(artifact)로 확인할 수 있다([최종 프로젝트](FINAL_PROJECT.md)).
 
 수동 유지보수는 `agent:manual` 라벨 또는 `Agent: manual` 본문으로 코딩 에이전트 실행을 제외한다. 설계부터 커밋하고 Issue agent를 main에서 release_branch/expected_sha/issue_number로 실행하여 봇 PR을 만든다. PR을 직접 소유자 계정으로 작성하면 자기 승인을 할 수 없으므로 봇 작성 경로를 먼저 사용한다.
 

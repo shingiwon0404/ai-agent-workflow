@@ -69,7 +69,14 @@ test('markdown links the sources', async () => {
   const github = fake({ pulls: [pull(8, { html_url: 'https://x/pr8' })], commits: { 8: ['s'] }, files: { s: ['docs/specs/issue-108.md'] }, checkRuns: { head8: green },
     reviews: { 8: [{ user: { login: 'o' }, state: 'APPROVED', commit_id: 'head8', html_url: 'https://x/rev' }] } });
   const text = toMarkdown(await collect({ github, context }));
-  for (const part of ['[#8](https://x/pr8)', '[Unit success](https://x/u1)', '[o](https://x/rev)', 'spec `s`']) expect(text).toContain(part);
+  for (const part of ['[#8](https://x/pr8)', '[Unit success](https://x/u1)', '[o](https://x/rev)', '[#108](https://github.com/team/app/issues/108)', '[s](https://github.com/team/app/commit/s)']) expect(text).toContain(part);
+});
+
+test('a spec for a different issue does not count, and a PR without commits is unknown', async () => {
+  const github = fake({ pulls: [pull(9), pull(10)], commits: { 9: ['a', 'b'] }, files: { a: ['docs/specs/issue-999.md'], b: ['app.js'] } });
+  const entries = (await collect({ github, context })).entries;
+  expect(entries.find(e => e.number === 9).spec_order).toBe('no-spec-commit');
+  expect(entries.find(e => e.number === 10)).toMatchObject({ spec_order: 'unknown', spec_commit: null });
 });
 
 test('data that cannot be read is reported as unknown, never guessed', async () => {
@@ -89,7 +96,7 @@ test('markdown keeps table cells safe and states unknown values', async () => {
 test('the evidence workflow is manual, read-only and runs the default-branch module', () => {
   const workflow = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/evidence.yml'), 'utf8'));
   expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch']);
-  expect(workflow.permissions).toEqual({ contents: 'read', 'pull-requests': 'read', actions: 'read', issues: 'read' });
+  expect(workflow.permissions).toEqual({ contents: 'read', 'pull-requests': 'read', actions: 'read', issues: 'read', checks: 'read', statuses: 'read' });
   const steps = workflow.jobs.report.steps;
   expect(steps[0].with).toMatchObject({ ref: '${{ github.event.repository.default_branch }}', 'persist-credentials': false });
   const script = steps.find(s => s.with?.script).with.script;
