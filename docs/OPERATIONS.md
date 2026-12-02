@@ -37,6 +37,8 @@
 
 `npm test`에는 임시 Git 저장소 설계/구현 검사와 실제 YAML 스크립트의 모의 GitHub 실행이 포함된다. `npm run test:e2e`에는 데이터 복구·백업 실패·저장 오류·모바일 시나리오가 포함된다. 별도 로컬 포트는 PowerShell에서 `$env:TEST_PORT='3108'`로 지정한다. 기존 서버를 재사용하지 않으므로 검사 대상 코드가 확실하다.
 
+증빙 보고서는 Actions → Evidence report → Run workflow(main)로 만든다. 병합된 PR마다 이슈, spec→구현 커밋, 공식 CI(ci.yml) 결과, 게이트 상태, 승인자, 병합 시각, Pages 실행을 링크와 함께 `evidence-report.md`/`.json` artifact(14일 보존)와 실행 요약에 남긴다. 읽지 못했거나 출처를 확인할 수 없는 값은 추측하지 않고 `unknown`으로 표시한다.
+
 최종 프로젝트와 발표 구성은 [발표·증빙 체크리스트](PRESENTATION.md), 최신 보완 검증 결과는 [보완 결과](HARDENING_RESULTS.md)를 따른다.
 
 ## 확인 시나리오
