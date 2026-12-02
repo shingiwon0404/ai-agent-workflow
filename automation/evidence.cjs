@@ -10,6 +10,19 @@ async function attempt(read) {
   try { return await read(); } catch { return UNKNOWN; }
 }
 
+// Every page of a commit's file list is read; a missing list throws so the ordering is reported as
+// unknown instead of being decided from incomplete data.
+async function commitFiles(github, context, sha) {
+  const perPage = 100, files = [];
+  for (let page = 1; page <= 30; page++) {
+    const data = (await github.rest.repos.getCommit({ ...context.repo, ref: sha, per_page: perPage, page })).data;
+    if (!Array.isArray(data.files)) throw new Error(`no file list for ${sha}`);
+    files.push(...data.files);
+    if (data.files.length < perPage) return files;
+  }
+  throw new Error(`too many files in ${sha}`);
+}
+
 async function specOrder(github, context, pull) {
   const refs = await github.paginate(github.rest.pulls.listCommits, { ...context.repo, pull_number: pull.number, per_page: 100 });
   if (!refs.length) return null;
@@ -17,10 +30,9 @@ async function specOrder(github, context, pull) {
   const ownSpec = f => SPEC.test(f) && linked.has(Number(f.match(/issue-(\d+)\.md$/)[1]));
   let spec = -1, implementation = -1;
   for (const [index, ref] of refs.entries()) {
-    const commit = (await github.rest.repos.getCommit({ ...context.repo, ref: ref.sha })).data;
-    const files = (commit.files || []).map(f => f.filename);
-    if (spec < 0 && files.some(ownSpec)) spec = index;
-    if (implementation < 0 && files.some(f => !f.startsWith('docs/'))) implementation = index;
+    const files = await commitFiles(github, context, ref.sha);
+    if (spec < 0 && files.some(f => f.status !== 'removed' && ownSpec(f.filename))) spec = index;
+    if (implementation < 0 && files.some(f => !f.filename.startsWith('docs/'))) implementation = index;
   }
   const sha = index => index < 0 ? null : refs[index].sha;
   const order = spec < 0 ? 'no-spec-commit' : implementation < 0 || spec < implementation ? 'spec-first' : 'spec-late';
@@ -59,10 +71,10 @@ async function approvals(github, context, pull) {
   return found.length ? found : UNKNOWN;
 }
 
-async function collect({ github, context, limit = 100 }) {
+async function collect({ github, context }) {
   const base = context.payload?.repository?.default_branch || 'main';
   const pulls = (await github.paginate(github.rest.pulls.list, { ...context.repo, state: 'closed', base, per_page: 100 }))
-    .filter(p => p.merged_at).sort((a, b) => b.number - a.number).slice(0, limit);
+    .filter(p => p.merged_at).sort((a, b) => b.number - a.number);
   const pagesRuns = await attempt(() => github.paginate(github.rest.actions.listWorkflowRuns, { ...context.repo, workflow_id: 'pages.yml', branch: base, per_page: 100 }));
   const entries = [];
   for (const pull of pulls) {

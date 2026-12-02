@@ -14,7 +14,7 @@ function fake({ pulls, commits = {}, files = {}, checkRuns = {}, statuses = {}, 
   const rest = {
     pulls: { list: 'pulls.list', listCommits: 'pulls.listCommits', listReviews: 'pulls.listReviews' },
     repos: {
-      getCommit: jest.fn(async ({ ref }) => ({ data: { files: (files[ref] || []).map(filename => ({ filename })) } })),
+      getCommit: jest.fn(async ({ ref }) => ({ data: { files: (files[ref] || []).map(f => typeof f === 'string' ? { filename: f, status: 'added' } : f) } })),
       getCombinedStatusForRef: jest.fn(async ({ ref }) => {
         if (failing.includes('statuses')) throw new Error('boom');
         return { data: { statuses: statuses[ref] || [] } };
@@ -70,6 +70,21 @@ test('markdown links the sources', async () => {
     reviews: { 8: [{ user: { login: 'o' }, state: 'APPROVED', commit_id: 'head8', html_url: 'https://x/rev' }] } });
   const text = toMarkdown(await collect({ github, context }));
   for (const part of ['[#8](https://x/pr8)', '[Unit success](https://x/u1)', '[o](https://x/rev)', '[#108](https://github.com/team/app/issues/108)', '[s](https://github.com/team/app/commit/s)']) expect(text).toContain(part);
+});
+
+test('a deleted spec does not count, and an unreadable file list is unknown', async () => {
+  const github = fake({ pulls: [pull(11), pull(12)], commits: { 11: ['a'], 12: ['b'] },
+    files: { a: [{ filename: 'docs/specs/issue-111.md', status: 'removed' }, 'app.js'] } });
+  github.rest.repos.getCommit.mockImplementation(async ({ ref }) => ref === 'b' ? { data: {} } : { data: { files: [{ filename: 'docs/specs/issue-111.md', status: 'removed' }, { filename: 'app.js', status: 'added' }] } });
+  const entries = (await collect({ github, context })).entries;
+  expect(entries.find(e => e.number === 11).spec_order).toBe('no-spec-commit');
+  expect(entries.find(e => e.number === 12).spec_order).toBe('unknown');
+});
+
+test('every merged PR is reported, not just the latest hundred', async () => {
+  const pulls = Array.from({ length: 120 }, (_, i) => pull(i + 1, { merged_at: '2026-12-01T00:00:00Z' }));
+  const { entries } = await collect({ github: fake({ pulls }), context });
+  expect(entries).toHaveLength(120);
 });
 
 test('a spec for a different issue does not count, and a PR without commits is unknown', async () => {
