@@ -1,0 +1,89 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const yaml = require('js-yaml');
+const { wake } = require('../../automation/wake-review.cjs');
+const root = path.resolve(__dirname, '../..');
+const workflow = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/issue-agent.yml'), 'utf8'));
+const SHA = 'a'.repeat(40);
+const context = { repo: { owner: 'team', repo: 'app' }, runId: 7, payload: { repository: { default_branch: 'main' } } };
+const START = '2026-01-01T00:00:00Z';
+const pull = (over = {}) => ({ number: 5, state: 'open', base: { ref: 'main' }, head: { ref: 'ai/issue-3', repo: { full_name: 'team/app' } }, ...over });
+function setup({ pulls = [pull()], runs = [[{ id: 9, head_sha: SHA, status: 'completed', created_at: '2026-01-01T00:05:00Z' }]], sha = SHA } = {}) {
+  let call = 0;
+  const github = { rest: {
+    actions: {
+      getWorkflowRun: jest.fn().mockResolvedValue({ data: { run_started_at: START } }),
+      listWorkflowRuns: jest.fn().mockImplementation(async () => ({ data: { workflow_runs: runs[Math.min(call++, runs.length - 1)] } })),
+      createWorkflowDispatch: jest.fn().mockResolvedValue({}),
+    },
+    pulls: { list: jest.fn().mockResolvedValue({ data: pulls }), get: jest.fn().mockResolvedValue({ data: pulls[0] }) },
+    git: { getRef: jest.fn().mockResolvedValue({ data: { object: { sha } } }) },
+  } };
+  return { github, core: { notice: jest.fn() }, sleep: jest.fn().mockResolvedValue() };
+}
+const run = (env, extra = {}) => wake({ github: env.github, context, core: env.core, branch: 'ai/issue-3', sha: SHA, sleep: env.sleep, intervalMs: 1, timeoutMs: 60000, ...extra });
+
+test('dispatches the review on main with the PR number and tested SHA once CI completed', async () => {
+  const env = setup();
+  await run(env);
+  expect(env.github.rest.actions.listWorkflowRuns).toHaveBeenCalledWith(expect.objectContaining({ workflow_id: 'ci.yml', head_sha: SHA, event: 'workflow_dispatch' }));
+  expect(env.github.rest.actions.createWorkflowDispatch).toHaveBeenCalledWith({ owner: 'team', repo: 'app', workflow_id: 'pr-review.yml', ref: 'main', inputs: { pull_number: '5', expected_sha: SHA } });
+});
+
+test('waits while CI is queued or in progress and ignores older or other-SHA runs', async () => {
+  const stale = { id: 99, head_sha: SHA, status: 'completed', created_at: '2025-12-31T00:00:00Z' };
+  const other = { id: 98, head_sha: 'b'.repeat(40), status: 'completed', created_at: '2026-01-01T00:06:00Z' };
+  const pending = { id: 9, head_sha: SHA, status: 'in_progress', created_at: '2026-01-01T00:05:00Z' };
+  const env = setup({ runs: [[stale, other], [pending, stale], [{ ...pending, status: 'completed' }, stale]] });
+  await run(env);
+  expect(env.sleep).toHaveBeenCalledTimes(2);
+  expect(env.github.rest.actions.createWorkflowDispatch).toHaveBeenCalledTimes(1);
+});
+
+test('uses the supplied PR number for release branches', async () => {
+  const env = setup();
+  await run(env, { number: '5' });
+  expect(env.github.rest.pulls.get).toHaveBeenCalledWith({ owner: 'team', repo: 'app', pull_number: 5 });
+  expect(env.github.rest.pulls.list).not.toHaveBeenCalled();
+  expect(env.github.rest.actions.createWorkflowDispatch).toHaveBeenCalled();
+});
+
+test.each([
+  ['no open PR', { pulls: [] }],
+  ['a PR from a fork', { pulls: [pull({ head: { ref: 'ai/issue-3', repo: { full_name: 'fork/app' } } })] }],
+  ['a closed PR', { pulls: [pull({ state: 'closed' })] }],
+  ['a PR not targeting main', { pulls: [pull({ base: { ref: 'dev' } })] }],
+  ['a branch that moved after the tested commit', { sha: 'c'.repeat(40) }],
+])('does not dispatch for %s', async (_, options) => {
+  const env = setup(options);
+  await run(env);
+  expect(env.github.rest.actions.createWorkflowDispatch).not.toHaveBeenCalled();
+  expect(env.core.notice).toHaveBeenCalledWith(expect.stringContaining('skipped'));
+});
+
+test('gives up quietly when CI never completes within the limit', async () => {
+  const env = setup({ runs: [[]] });
+  await run(env, { timeoutMs: 0 });
+  expect(env.github.rest.actions.createWorkflowDispatch).not.toHaveBeenCalled();
+  expect(env.core.notice).toHaveBeenCalledWith(expect.stringContaining('scheduled review'));
+});
+
+test('requires a branch and a full SHA and propagates dispatch failures', async () => {
+  await expect(run(setup(), { sha: 'abc' })).rejects.toThrow('exact SHA');
+  const env = setup();
+  env.github.rest.actions.createWorkflowDispatch.mockRejectedValue(new Error('dispatch unavailable'));
+  await expect(run(env)).rejects.toThrow('dispatch unavailable');
+});
+
+test('workflow wires both wake jobs to default-branch code with minimal permissions', () => {
+  expect(workflow.jobs.publish.outputs.dispatched).toContain("steps.dispatch.outputs.stopped != 'true'");
+  for (const [name, needs] of [['wake_review', ['implement', 'publish']], ['release_wake', 'release_pr']]) {
+    const job = workflow.jobs[name];
+    expect(job.needs).toEqual(needs);
+    expect(job.permissions).toEqual({ actions: 'write', contents: 'read', 'pull-requests': 'read' });
+    expect(job.steps[0].with.ref).toBe('${{ github.event.repository.default_branch }}');
+    expect(job.steps[0].with['persist-credentials']).toBe(false);
+    expect(job.steps[1].with.script).toContain("automation/wake-review.cjs");
+  }
+  expect(workflow.jobs.wake_review.if).toContain("needs.publish.outputs.dispatched == 'true'");
+});
