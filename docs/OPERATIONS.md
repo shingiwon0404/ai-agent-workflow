@@ -8,7 +8,7 @@
 4. GitHub Actions 봇이 브랜치와 PR을 만들고 `workflow_dispatch`로 별도 CI를 실행한다. 봇이 유발한 `pull_request` 검사에는 GitHub가 별도 실행 승인을 요구할 수 있으므로 PR의 검사 상태와 승인 안내를 확인한다.
 5. `main`의 branch protection 또는 이에 상응하는 ruleset에서 PR을 필수로 하고, 승인 리뷰 1개 이상, `Unit tests`와 `E2E tests` 통과, 최신 기준 브랜치 확인을 요구한다. 관리자 우회도 제한한다. 규칙은 실제 검사 이름과 함께 저장소 설정에서 확인한다.
 
-현재 보호 규칙은 Unit tests, E2E tests, Issue linkage, Spec first, Review gate와 네이티브 코드소유자 승인 1개를 요구한다. main은 PR 병합으로만 바뀌며 위 요건을 모두 채워야 한다. 소유자만 병합하도록 제한하던 ruleset의 "Restrict updates"는 요건을 채워도 병합마다 우회 확인이 필요해 2026-12-02에 껐다. 소유자 인증은 로컬 Git 로그인에 남으며 Actions에 저장하지 않는다. 자동 리뷰의 이벤트·증빙·재시도는 [자동 리뷰 운영](AUTOMATIC_REVIEW.md)을 따른다. 공유 Actions 상태만으로 소유자 승인을 대신할 수 없다.
+현재 보호 규칙은 Unit tests, E2E tests, Issue linkage, Spec first, Review gate와 네이티브 코드소유자 승인 1개를 요구한다. main은 PR 병합으로만 바뀌며 위 요건을 모두 채워야 한다. **정책 변경(저장소 소유자 결정, 2026-12-02):** 병합 권한자를 소유자로 좁히던 ruleset의 "Restrict updates"는 요건을 채워도 병합마다 우회 확인이 필요해 껐다. 소유자 통제는 네이티브 CODEOWNERS 승인 1개(현재 head 기준, 봇 승인 불가)와 관리자 우회 금지로 유지하며, 이 변경 외에 보호 요건은 약화하지 않았다. 소유자 인증은 로컬 Git 로그인에 남으며 Actions에 저장하지 않는다. 자동 리뷰의 이벤트·증빙·재시도는 [자동 리뷰 운영](AUTOMATIC_REVIEW.md)을 따른다. 공유 Actions 상태만으로 소유자 승인을 대신할 수 없다.
 
 ## 실행과 재시도
 

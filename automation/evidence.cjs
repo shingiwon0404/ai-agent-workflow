@@ -19,14 +19,22 @@ async function specOrder(github, context, pull) {
     if (spec < 0 && files.some(f => SPEC.test(f))) spec = index;
     if (implementation < 0 && files.some(f => !f.startsWith('docs/'))) implementation = index;
   }
-  if (spec < 0) return 'no-spec-commit';
-  return implementation < 0 || spec < implementation ? 'spec-first' : 'spec-late';
+  const sha = index => index < 0 ? null : refs[index].sha;
+  const order = spec < 0 ? 'no-spec-commit' : implementation < 0 || spec < implementation ? 'spec-first' : 'spec-late';
+  return { order, spec_commit: sha(spec), implementation_commit: sha(implementation) };
+}
+
+async function specFields(github, context, pull) {
+  const result = await attempt(() => specOrder(github, context, pull));
+  return result === UNKNOWN ? { spec_order: UNKNOWN, spec_commit: null, implementation_commit: null }
+    : { spec_order: result.order, spec_commit: result.spec_commit, implementation_commit: result.implementation_commit };
 }
 
 async function checks(github, context, sha) {
   const { data } = await github.rest.checks.listForRef({ ...context.repo, ref: sha, per_page: 100 });
-  const result = name => data.check_runs.filter(c => c.name === name).sort((a, b) => b.id - a.id)[0]?.conclusion || UNKNOWN;
-  return { unit: result('Unit tests'), e2e: result('E2E tests') };
+  const latest = name => data.check_runs.filter(c => c.name === name).sort((a, b) => b.id - a.id)[0];
+  const result = name => latest(name)?.conclusion || UNKNOWN;
+  return { unit: result('Unit tests'), e2e: result('E2E tests'), unit_url: latest('Unit tests')?.html_url || null, e2e_url: latest('E2E tests')?.html_url || null };
 }
 
 async function gates(github, context, sha) {
@@ -37,9 +45,15 @@ async function gates(github, context, sha) {
 
 async function approvals(github, context, pull) {
   const reviews = await github.paginate(github.rest.pulls.listReviews, { ...context.repo, pull_number: pull.number, per_page: 100 });
-  const latest = new Map();
-  for (const review of reviews) if (review.commit_id === pull.head.sha) latest.set(review.user?.login, review.state);
-  return [...latest].filter(([, state]) => state === 'APPROVED').map(([login]) => login).sort();
+  // A reviewer's standing verdict is their latest APPROVED / CHANGES_REQUESTED / DISMISSED review;
+  // plain comments do not revoke an approval. It counts only when given for the merged head commit.
+  const standing = new Map();
+  for (const review of reviews) {
+    if (['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(review.state)) standing.set(review.user?.login, review);
+  }
+  const found = [...standing.values()].filter(r => r.state === 'APPROVED' && r.commit_id === pull.head.sha)
+    .map(r => ({ login: r.user?.login || UNKNOWN, url: r.html_url || null })).sort((a, b) => a.login.localeCompare(b.login));
+  return found.length ? found : UNKNOWN;
 }
 
 async function collect({ github, context, limit = 100 }) {
@@ -51,26 +65,30 @@ async function collect({ github, context, limit = 100 }) {
   for (const pull of pulls) {
     const pages = Array.isArray(pagesRuns) ? pagesRuns.filter(r => r.head_sha === pull.merge_commit_sha).sort((a, b) => b.id - a.id)[0] : null;
     entries.push({
-      number: pull.number, title: pull.title, author: pull.user?.login || UNKNOWN, merged_at: pull.merged_at, merge_commit: pull.merge_commit_sha,
+      number: pull.number, url: pull.html_url || null, title: pull.title, author: pull.user?.login || UNKNOWN, merged_at: pull.merged_at, merge_commit: pull.merge_commit_sha,
       issues: issueNumbers(pull.body), head: pull.head.sha,
-      spec_order: await attempt(() => specOrder(github, context, pull)),
+      ...(await specFields(github, context, pull)),
       ci: await attempt(() => checks(github, context, pull.head.sha)),
       gates: await attempt(() => gates(github, context, pull.head.sha)),
       approvals: await attempt(() => approvals(github, context, pull)),
-      pages: pagesRuns === UNKNOWN ? UNKNOWN : pages ? { run: pages.id, conclusion: pages.conclusion || UNKNOWN } : 'none',
+      pages: pagesRuns === UNKNOWN ? UNKNOWN : pages ? { run: pages.id, conclusion: pages.conclusion || UNKNOWN, url: pages.html_url || null } : UNKNOWN,
     });
   }
   return { generated_at: new Date().toISOString(), repository: `${context.repo.owner}/${context.repo.repo}`, base, entries };
 }
 
 const cell = value => String(value ?? UNKNOWN).replace(/[\r\n|\s]+/g, ' ').trim() || UNKNOWN;
-const ci = value => value === UNKNOWN ? UNKNOWN : `${value.unit}/${value.e2e}`;
+const link = (text, url) => url ? `[${cell(text)}](${cell(url).replace(/[()\s]/g, '')})` : cell(text);
+const ci = value => value === UNKNOWN ? UNKNOWN : `${link(`Unit ${value.unit}`, value.unit_url)} / ${link(`E2E ${value.e2e}`, value.e2e_url)}`;
 const gate = value => value === UNKNOWN ? UNKNOWN : `${value.issueLinkage}/${value.specFirst}/${value.reviewGate}`;
-const pages = value => typeof value === 'object' ? `${value.conclusion} (#${value.run})` : value;
+const pages = value => typeof value === 'object' ? link(`${value.conclusion} (#${value.run})`, value.url) : cell(value);
+const specCell = e => e.spec_order === UNKNOWN || !e.spec_commit ? cell(e.spec_order)
+  : `${cell(e.spec_order)} (spec \`${e.spec_commit.slice(0, 7)}\`${e.implementation_commit ? ` → impl \`${e.implementation_commit.slice(0, 7)}\`` : ''})`;
+const approvalCell = value => Array.isArray(value) ? value.map(a => link(a.login, a.url)).join(', ') : cell(value);
 
 function toMarkdown(report) {
-  const rows = report.entries.map(e => `| #${e.number} | ${cell(e.title)} | ${e.issues.map(n => `#${n}`).join(', ') || 'none'} | ${cell(e.spec_order)} | ${cell(ci(e.ci))} | ${cell(gate(e.gates))} | ${cell(Array.isArray(e.approvals) ? e.approvals.join(', ') || 'none' : e.approvals)} | ${cell(e.merged_at)} | ${cell(pages(e.pages))} |`);
-  return [`# Evidence report — ${cell(report.repository)}`, '', `Generated ${cell(report.generated_at)} from GitHub data for merged pull requests into \`${cell(report.base)}\`. Values shown as \`unknown\` could not be read.`, '',
+  const rows = report.entries.map(e => `| ${link(`#${e.number}`, e.url)} | ${cell(e.title)} | ${e.issues.map(n => `#${n}`).join(', ') || 'none'} | ${specCell(e)} | ${ci(e.ci)} | ${cell(gate(e.gates))} | ${approvalCell(e.approvals)} | ${cell(e.merged_at)} | ${pages(e.pages)} |`);
+  return [`# Evidence report — ${cell(report.repository)}`, '', `Generated ${cell(report.generated_at)} from GitHub data for merged pull requests into \`${cell(report.base)}\`. Values shown as \`unknown\` could not be read or had no matching record.`, '',
     '| PR | Title | Issues | Spec order | Unit/E2E | Linkage/Spec/Review | Approvals | Merged | Pages |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- |', ...rows, ''].join('\n');
 }
 

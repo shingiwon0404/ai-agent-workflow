@@ -33,7 +33,7 @@ function fake({ pulls, commits = {}, files = {}, checkRuns = {}, statuses = {}, 
   return { rest, paginate };
 }
 
-const green = [{ id: 1, name: 'Unit tests', conclusion: 'success' }, { id: 2, name: 'E2E tests', conclusion: 'success' }];
+const green = [{ id: 1, name: 'Unit tests', conclusion: 'success', html_url: 'https://x/u1' }, { id: 2, name: 'E2E tests', conclusion: 'success', html_url: 'https://x/e1' }];
 const gateStatuses = [{ context: 'Issue linkage', state: 'success' }, { context: 'Spec first', state: 'success' }, { context: 'Review gate', state: 'success' }];
 
 test('a spec-first PR is reported with its issues, CI, gates, approval and Pages run', async () => {
@@ -43,16 +43,33 @@ test('a spec-first PR is reported with its issues, CI, gates, approval and Pages
     files: { s1: ['docs/specs/issue-101.md'], i1: ['app.js', 'docs/TASKS.md'], i3: ['app.js'], s3: ['docs/specs/issue-103.md'] },
     checkRuns: { head1: green, head3: [{ id: 1, name: 'Unit tests', conclusion: 'failure' }] },
     statuses: { head1: gateStatuses },
-    reviews: { 1: [{ user: { login: 'owner' }, state: 'APPROVED', commit_id: 'head1' }, { user: { login: 'old' }, state: 'APPROVED', commit_id: 'older' }] },
+    reviews: { 1: [{ user: { login: 'owner' }, state: 'APPROVED', commit_id: 'head1', html_url: 'https://x/r1' }, { user: { login: 'owner' }, state: 'COMMENTED', commit_id: 'head1' }, { user: { login: 'old' }, state: 'APPROVED', commit_id: 'older' }] },
     pagesRuns: [{ id: 9, head_sha: 'merge1', conclusion: 'success' }],
   });
   const report = await collect({ github, context });
   expect(report.entries.map(e => e.number)).toEqual([3, 1]);
   const first = report.entries.find(e => e.number === 1);
   expect(first).toMatchObject({ issues: [101], spec_order: 'spec-first', ci: { unit: 'success', e2e: 'success' },
-    gates: { issueLinkage: 'success', specFirst: 'success', reviewGate: 'success' }, approvals: ['owner'], pages: { run: 9, conclusion: 'success' } });
+    gates: { issueLinkage: 'success', specFirst: 'success', reviewGate: 'success' }, approvals: [{ login: 'owner', url: 'https://x/r1' }], pages: { run: 9, conclusion: 'success' },
+    spec_commit: 's1', implementation_commit: 'i1' });
+  expect(first.ci).toMatchObject({ unit_url: 'https://x/u1', e2e_url: 'https://x/e1' });
   const late = report.entries.find(e => e.number === 3);
-  expect(late).toMatchObject({ spec_order: 'spec-late', ci: { unit: 'failure', e2e: 'unknown' }, approvals: [], pages: 'none' });
+  expect(late).toMatchObject({ spec_order: 'spec-late', ci: { unit: 'failure', e2e: 'unknown' }, approvals: 'unknown', pages: 'unknown' });
+});
+
+test('a later changes-requested review or an approval on another commit is not reported as approval', async () => {
+  const github = fake({ pulls: [pull(6), pull(7)], reviews: {
+    6: [{ user: { login: 'a' }, state: 'APPROVED', commit_id: 'head6' }, { user: { login: 'a' }, state: 'CHANGES_REQUESTED', commit_id: 'older' }],
+    7: [{ user: { login: 'b' }, state: 'APPROVED', commit_id: 'older' }] } });
+  const entries = (await collect({ github, context })).entries;
+  expect(entries.map(e => e.approvals)).toEqual(['unknown', 'unknown']);
+});
+
+test('markdown links the sources', async () => {
+  const github = fake({ pulls: [pull(8, { html_url: 'https://x/pr8' })], commits: { 8: ['s'] }, files: { s: ['docs/specs/issue-108.md'] }, checkRuns: { head8: green },
+    reviews: { 8: [{ user: { login: 'o' }, state: 'APPROVED', commit_id: 'head8', html_url: 'https://x/rev' }] } });
+  const text = toMarkdown(await collect({ github, context }));
+  for (const part of ['[#8](https://x/pr8)', '[Unit success](https://x/u1)', '[o](https://x/rev)', 'spec `s`']) expect(text).toContain(part);
 });
 
 test('data that cannot be read is reported as unknown, never guessed', async () => {
