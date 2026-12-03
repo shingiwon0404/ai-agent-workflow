@@ -2,11 +2,14 @@
 // github-actions[bot], so the bot that dispatched CI dispatches the review after that CI completes.
 const defaultSleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-async function wake({ github, context, core, branch, sha, number, sleep = defaultSleep, intervalMs = 30000, timeoutMs = 40 * 60000 }) {
+async function wake({ github, context, core, branch, sha, number, since, sleep = defaultSleep, intervalMs = 30000, timeoutMs = 40 * 60000 }) {
   const main = context.payload.repository.default_branch;
   const notice = message => core.notice(`Review wake-up skipped: ${message}`);
   if (!branch || !/^[a-f0-9]{40}$/.test(sha || '')) throw new Error('Branch and exact SHA required.');
-  const started = new Date((await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: context.runId })).data.run_started_at).getTime();
+  // Only runs created at or after the instant this agent dispatched its CI qualify, so earlier or
+  // unrelated dispatches of the same branch and SHA can never stand in for the agent's own run.
+  const started = Date.parse(since) - 5000; // tolerate small clock skew between the runner and GitHub
+  if (!Number.isFinite(started)) throw new Error('The CI dispatch time is required.');
   const findPull = async () => {
     const pull = number
       ? (await github.rest.pulls.get({ ...context.repo, pull_number: Number(number) })).data
@@ -31,13 +34,13 @@ async function wake({ github, context, core, branch, sha, number, sleep = defaul
       .filter(r => r.head_sha === sha && r.head_branch === branch && new Date(r.created_at).getTime() >= started);
     const done = runs.length > 0 && runs.every(r => r.status === 'completed');
     const seen = done ? runs.map(r => r.id).sort().join(',') : '';
-    if (done && seen === confirmed) break;
+    if (done && seen === confirmed) { if (Date.now() >= deadline) return notice('CI completed after the time limit; the scheduled review will pick it up.'); break; }
     confirmed = seen;
     await sleep(intervalMs);
   }
   // Revalidate immediately before dispatching: the PR may have closed or the branch moved while waiting.
   const current = await findPull();
-  if (!current || await headSha() !== sha) return notice('the PR closed or the branch changed while waiting for CI.');
+  if (Date.now() >= deadline || !current || await headSha() !== sha) return notice('the PR closed or the branch changed while waiting for CI.');
   await github.rest.actions.createWorkflowDispatch({ ...context.repo, workflow_id: 'pr-review.yml', ref: main, inputs: { pull_number: String(current.number), expected_sha: sha } });
   core.notice(`Dispatched the automatic review for PR #${current.number} at ${sha.slice(0, 7)}.`);
 }

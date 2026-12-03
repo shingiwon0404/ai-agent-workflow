@@ -12,7 +12,6 @@ function setup({ pulls = [pull()], runs = [[{ id: 9, head_sha: SHA, status: 'com
   let call = 0;
   const github = { rest: {
     actions: {
-      getWorkflowRun: jest.fn().mockResolvedValue({ data: { run_started_at: START } }),
       listWorkflowRuns: jest.fn().mockImplementation(async () => ({ data: { workflow_runs: runs[Math.min(call++, runs.length - 1)] } })),
       createWorkflowDispatch: jest.fn().mockResolvedValue({}),
     },
@@ -21,7 +20,7 @@ function setup({ pulls = [pull()], runs = [[{ id: 9, head_sha: SHA, status: 'com
   } };
   return { github, core: { notice: jest.fn() }, sleep: jest.fn().mockResolvedValue() };
 }
-const run = (env, extra = {}) => wake({ github: env.github, context, core: env.core, branch: 'ai/issue-3', sha: SHA, sleep: env.sleep, intervalMs: 1, timeoutMs: 60000, ...extra });
+const run = (env, extra = {}) => wake({ github: env.github, context, core: env.core, branch: 'ai/issue-3', sha: SHA, sleep: env.sleep, since: START, intervalMs: 1, timeoutMs: 60000, ...extra });
 
 test('dispatches the review on main with the PR number and tested SHA once CI completed', async () => {
   const env = setup();
@@ -124,4 +123,32 @@ test('does not dispatch when CI only completed after the time limit', async () =
   const env = setup();
   await run(env, { timeoutMs: 0 });
   expect(env.github.rest.actions.createWorkflowDispatch).not.toHaveBeenCalled();
+});
+
+test('requires the CI dispatch time and ignores same-branch runs created before it', async () => {
+  await expect(run(setup(), { since: undefined })).rejects.toThrow('dispatch time');
+  const before = { id: 8, head_branch: 'ai/issue-3', head_sha: SHA, status: 'completed', created_at: '2026-01-01T00:00:00Z' };
+  const ours = { id: 9, head_branch: 'ai/issue-3', head_sha: SHA, status: 'in_progress', created_at: '2026-01-01T00:01:00Z' };
+  const env = setup({ runs: [[before], [before, ours], [before, { ...ours, status: 'completed' }]] });
+  await run(env, { since: '2026-01-01T00:00:30Z' });
+  expect(env.sleep).toHaveBeenCalledTimes(3);
+  expect(env.github.rest.actions.createWorkflowDispatch).toHaveBeenCalledTimes(1);
+});
+
+test('does not dispatch when the time limit passes during the final confirmation', async () => {
+  let calls = 0;
+  const spy = jest.spyOn(Date, 'now').mockImplementation(() => (++calls <= 4 ? 0 : 5000));
+  try {
+    const env = setup();
+    await run(env, { timeoutMs: 1000 });
+    expect(env.github.rest.actions.createWorkflowDispatch).not.toHaveBeenCalled();
+    expect(env.core.notice).toHaveBeenCalledWith(expect.stringContaining('skipped'));
+  } finally { spy.mockRestore(); }
+});
+
+test('workflow passes the instant of the CI dispatch to the wake jobs', () => {
+  expect(workflow.jobs.publish.outputs.dispatched_at).toContain('steps.dispatch.outputs.at');
+  expect(workflow.jobs.release_pr.outputs.dispatched_at).toContain('steps.publish.outputs.at');
+  expect(workflow.jobs.wake_review.steps[1].env.DISPATCHED_AT).toContain('needs.publish.outputs.dispatched_at');
+  expect(workflow.jobs.release_wake.steps[1].env.DISPATCHED_AT).toContain('needs.release_pr.outputs.dispatched_at');
 });
