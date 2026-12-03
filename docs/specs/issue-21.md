@@ -1,0 +1,22 @@
+# Prepare the final project presentation material and demo script
+
+Issue: #21
+Requirements-SHA256: 3a17880752f5187072484ad958fc5c0b1967686b5fe5e08de32aa355de9f14b2
+
+## Goal
+Provide reviewable presentation material for the Small Steps final project: a static presentation page published with the existing GitHub Pages directory, plus a presentation order and demo script in `docs/PRESENTATION.md`. It covers requirements, automation, tests, the live Pages service, measured results and remaining limitations using only facts already recorded in the repository documents. Team name, presenter and date are shown explicitly as "미정" (undecided) until they are supplied. The actual delivery is performed by a person and its evidence is tracked in a separate follow-up issue (not created yet; the owner creates it), so this change does not claim the delivery happened.
+
+## Acceptance criteria
+- `public/presentation.html` is a static page (relative links only, no external scripts or fonts) that is served next to the app and published by the existing Pages workflow, which publishes the `public` directory.
+- The page shows team, presenter and date as "미정" and states that the actual delivery is not yet performed.
+- The page and `docs/PRESENTATION.md` cite only recorded facts: the issue-to-PR table, the spec → implementation → test → bot PR → independent review → owner approval and merge flow, five required checks plus one owner approval, the verified cases (#16 rerun, metadata removal and recovery, #29 evidence report hardening, #32 wake-up PR #35) and the limits (#16 / PR #17 held, delivery not performed). Measured values are copied from the documents and nothing is estimated.
+- `docs/PRESENTATION.md` gains a speaker-ordered script with demo steps; the delivery evidence checkbox stays unchecked, and `docs/TASKS.md` marks #21 as "materials prepared, actual delivery undecided".
+- The app, its routes and its behavior are unchanged; the test server serves the page only at `/presentation.html`, so existing service paths are not affected.
+- The delivery evidence stays an unchecked item that points to the separate follow-up issue (not yet created, the owner creates it) instead of #21. The required Issue linkage check demands a closing keyword and the release PR body contains `Closes #21`, so merging closes #21, which is consistent because #21 no longer includes recording the delivery.
+- Unit and E2E tests pass.
+
+## Design
+The page is a single static HTML file with inline CSS reusing the app's calm palette, relative links to `./` (the app) and to GitHub documents by absolute HTTPS URL. `server.cjs` gets one extra allow-listed route `/presentation.html` so local and E2E runs mirror Pages, which serves any file in `public`; every other path still returns 404, including paths outside the Pages base path. `docs/PRESENTATION.md` keeps the evidence checklist, adds the presentation order with timing-free speaking points and a numbered demo script that only uses steps already shown in `docs/DEMO.md` and `docs/FINAL_PROJECT.md`. No personal data, contact details or estimated figures are written. Because the delivery cannot be proven by this change, the evidence item stays unchecked and the documents say so. Merging closes #21 through the release PR body, which is acceptable since recording the delivery was moved out of #21. The owner follow-up is to create the delivery-evidence issue; until then the documents say it is not yet created. The page describes main protection as the actual controls (five required checks, one native CODEOWNERS approval, owner merge) and does not state that main can only change through a PR as an absolute rule; no separate update-restriction ruleset is active.
+
+## Test plan
+Unit: a test reads `public/presentation.html` and asserts that team, presenter and date are "미정", that the delivery is stated as not performed, that every relative link and anchor resolves to an existing file or id, that there are no external scripts or stylesheets, that every figure rendered on the page (for example 2분 5초, Unit 95, E2E 12, 11/11) is compared with the value in the source documents, and that the TASKS entry for #21 stays unchecked. E2E: the page loads at `/presentation.html` under the Pages base path with its heading visible, the link back to the app works, the app route, `/styles.css` and `/app.js` still load, and an origin-root `/presentation.html` returns 404 when a base path is configured. The existing app tests must keep passing unchanged.
