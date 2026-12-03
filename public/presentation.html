@@ -59,7 +59,7 @@
         <tr><td>팀명</td><td><span class="tbd">미정</span></td></tr>
         <tr><td>발표자</td><td><span class="tbd">미정</span></td></tr>
         <tr><td>발표일</td><td><span class="tbd">미정</span></td></tr>
-        <tr><td>실제 발표 수행</td><td><span class="tbd">미정</span> — 아직 수행하지 않았습니다. 수행 증빙은 이슈를 닫기 전에 <a href="https://github.com/shingiwon0404/ai-agent-workflow/issues/21">이슈 #21</a>에 기록합니다.</td></tr>
+        <tr><td>실제 발표 수행</td><td><span class="tbd">미정</span> — 아직 수행하지 않았습니다. 수행 증빙은 별도 후속 이슈(아직 생성하지 않았으며 소유자가 만듭니다)에서 기록합니다. <a href="https://github.com/shingiwon0404/ai-agent-workflow/issues/21">이슈 #21</a>은 자료와 시연 스크립트 준비까지만 다룹니다.</td></tr>
       </table>
     </section>
 
@@ -79,7 +79,7 @@
         <tr><td>#26</td><td>#27</td><td>자동 리뷰 활성화(2단계)</td><td>병합</td></tr>
         <tr><td>#32</td><td>#35</td><td>봇 CI 완료 후 자동 리뷰 깨우기</td><td>병합</td></tr>
         <tr><td>#16</td><td>#17</td><td>완료 항목 일괄 삭제</td><td>병합 보류 (PR 열림)</td></tr>
-        <tr><td>#21</td><td>이 변경</td><td>발표 자료 준비와 실제 수행</td><td>자료 준비 / 실제 발표 미정</td></tr>
+        <tr><td>#21</td><td>이 변경</td><td>발표 자료와 시연 스크립트 준비</td><td>자료 준비 / 실제 발표는 후속 이슈(미생성)</td></tr>
       </table>
     </section>
 
@@ -100,8 +100,8 @@
     <section id="tests" aria-labelledby="tests-h">
       <h2 id="tests-h">4. 테스트와 보호 규칙</h2>
       <ul>
-        <li>main은 PR로만 바뀝니다. 필수 검사 5개: Unit tests, E2E tests, Issue linkage, Spec first, Review gate.</li>
-        <li>네이티브 코드소유자 승인 1개가 필요하고 관리자 우회는 허용하지 않으며, 병합은 소유자가 직접 합니다.</li>
+        <li>main 병합에는 필수 검사 5개가 필요합니다: Unit tests, E2E tests, Issue linkage, Spec first, Review gate. main에 별도의 업데이트 제한 ruleset은 없습니다(비활성).</li>
+        <li>네이티브 코드소유자(CODEOWNERS) 승인 1개가 필요하고 관리자 우회는 허용하지 않으며, 병합은 소유자가 개인적으로 직접 합니다.</li>
         <li>Pages는 보호된 main의 정확한 SHA를 다시 테스트한 뒤 <code>public</code> 디렉터리만 게시합니다.</li>
       </ul>
     </section>
