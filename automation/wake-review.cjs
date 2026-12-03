@@ -20,12 +20,19 @@ async function wake({ github, context, core, branch, sha, number, sleep = defaul
   };
   if (!await findPull()) return notice('no open same-repository PR for the branch.');
   const deadline = Date.now() + timeoutMs;
+  // The dispatch API returns no run id, so every matching run created since this agent started must be
+  // complete (an overlapping manual dispatch cannot end the wait early) and the same completed set must be
+  // seen on two consecutive polls (a just-dispatched run missing from the listing cannot be skipped).
+  let confirmed = '';
   for (;;) {
+    if (Date.now() >= deadline) return notice('CI did not complete within the time limit; the scheduled review will pick it up.');
     if (await headSha() !== sha) return notice('the branch moved or was deleted after the tested commit.');
-    const runs = (await github.rest.actions.listWorkflowRuns({ ...context.repo, workflow_id: 'ci.yml', head_sha: sha, event: 'workflow_dispatch', per_page: 20 })).data.workflow_runs;
-    const ci = runs.filter(r => r.head_sha === sha && r.head_branch === branch && new Date(r.created_at).getTime() >= started).sort((a, b) => b.id - a.id)[0];
-    if (ci?.status === 'completed') break;
-    if (Date.now() >= deadline) return notice('CI did not complete in time; the scheduled review will pick it up.');
+    const runs = (await github.rest.actions.listWorkflowRuns({ ...context.repo, workflow_id: 'ci.yml', head_sha: sha, event: 'workflow_dispatch', per_page: 20 })).data.workflow_runs
+      .filter(r => r.head_sha === sha && r.head_branch === branch && new Date(r.created_at).getTime() >= started);
+    const done = runs.length > 0 && runs.every(r => r.status === 'completed');
+    const seen = done ? runs.map(r => r.id).sort().join(',') : '';
+    if (done && seen === confirmed) break;
+    confirmed = seen;
     await sleep(intervalMs);
   }
   // Revalidate immediately before dispatching: the PR may have closed or the branch moved while waiting.

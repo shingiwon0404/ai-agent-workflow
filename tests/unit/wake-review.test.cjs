@@ -36,7 +36,7 @@ test('waits while CI is queued or in progress and ignores older or other-SHA run
   const pending = { id: 9, head_branch: 'ai/issue-3', head_sha: SHA, status: 'in_progress', created_at: '2026-01-01T00:05:00Z' };
   const env = setup({ runs: [[stale, other], [pending, stale], [{ ...pending, status: 'completed' }, stale]] });
   await run(env);
-  expect(env.sleep).toHaveBeenCalledTimes(2);
+  expect(env.sleep).toHaveBeenCalledTimes(3);
   expect(env.github.rest.actions.createWorkflowDispatch).toHaveBeenCalledTimes(1);
 });
 
@@ -93,7 +93,7 @@ test('ignores a same-SHA completed dispatch on another branch', async () => {
   const ours = { id: 9, head_branch: 'ai/issue-3', head_sha: SHA, status: 'in_progress', created_at: '2026-01-01T00:05:00Z' };
   const env = setup({ runs: [[foreign, ours], [foreign, { ...ours, status: 'completed' }]] });
   await run(env);
-  expect(env.sleep).toHaveBeenCalledTimes(1);
+  expect(env.sleep).toHaveBeenCalledTimes(2);
   expect(env.github.rest.actions.createWorkflowDispatch).toHaveBeenCalledTimes(1);
 });
 
@@ -110,4 +110,18 @@ test('revalidates the PR and branch right before dispatching and skips a deleted
   const broken = setup();
   broken.github.rest.git.getRef.mockRejectedValue(Object.assign(new Error('boom'), { status: 500 }));
   await expect(run(broken)).rejects.toThrow('boom');
+});
+
+test('waits for every overlapping same-branch dispatch and for the completed set to be stable', async () => {
+  const mk = (id, status) => ({ id, head_branch: 'ai/issue-3', head_sha: SHA, status, created_at: '2026-01-01T00:05:00Z' });
+  const env = setup({ runs: [[mk(8, 'completed')], [mk(8, 'completed'), mk(9, 'queued')], [mk(8, 'completed'), mk(9, 'completed')]] });
+  await run(env);
+  expect(env.github.rest.actions.listWorkflowRuns).toHaveBeenCalledTimes(4);
+  expect(env.github.rest.actions.createWorkflowDispatch).toHaveBeenCalledTimes(1);
+});
+
+test('does not dispatch when CI only completed after the time limit', async () => {
+  const env = setup();
+  await run(env, { timeoutMs: 0 });
+  expect(env.github.rest.actions.createWorkflowDispatch).not.toHaveBeenCalled();
 });
