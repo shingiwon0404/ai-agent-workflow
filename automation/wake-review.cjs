@@ -8,7 +8,7 @@ async function wake({ github, context, core, branch, sha, number, since, sleep =
   if (!branch || !/^[a-f0-9]{40}$/.test(sha || '')) throw new Error('Branch and exact SHA required.');
   // Only runs created at or after the instant this agent dispatched its CI qualify, so earlier or
   // unrelated dispatches of the same branch and SHA can never stand in for the agent's own run.
-  const started = Date.parse(since) - 5000; // tolerate small clock skew between the runner and GitHub
+  const started = Date.parse(since);
   if (!Number.isFinite(started)) throw new Error('The CI dispatch time is required.');
   const findPull = async () => {
     const pull = number
@@ -39,8 +39,8 @@ async function wake({ github, context, core, branch, sha, number, since, sleep =
     await sleep(intervalMs);
   }
   // Revalidate immediately before dispatching: the PR may have closed or the branch moved while waiting.
-  const current = await findPull();
-  if (Date.now() >= deadline || !current || await headSha() !== sha) return notice('the PR closed or the branch changed while waiting for CI.');
+  const current = await findPull(), head = await headSha();
+  if (!current || head !== sha || Date.now() >= deadline) return notice('the PR closed or the branch changed while waiting for CI.');
   await github.rest.actions.createWorkflowDispatch({ ...context.repo, workflow_id: 'pr-review.yml', ref: main, inputs: { pull_number: String(current.number), expected_sha: sha } });
   core.notice(`Dispatched the automatic review for PR #${current.number} at ${sha.slice(0, 7)}.`);
 }

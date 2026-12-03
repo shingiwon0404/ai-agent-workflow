@@ -152,3 +152,22 @@ test('workflow passes the instant of the CI dispatch to the wake jobs', () => {
   expect(workflow.jobs.wake_review.steps[1].env.DISPATCHED_AT).toContain('needs.publish.outputs.dispatched_at');
   expect(workflow.jobs.release_wake.steps[1].env.DISPATCHED_AT).toContain('needs.release_pr.outputs.dispatched_at');
 });
+
+test('does not dispatch when the deadline passes during the final branch lookup', async () => {
+  let now = 0, lookups = 0;
+  const spy = jest.spyOn(Date, 'now').mockImplementation(() => now);
+  try {
+    const env = setup();
+    env.github.rest.git.getRef.mockImplementation(async () => { if (++lookups >= 3) now = 5000; return { data: { object: { sha: SHA } } }; });
+    await run(env, { timeoutMs: 1000 });
+    expect(lookups).toBe(3);
+    expect(env.github.rest.actions.createWorkflowDispatch).not.toHaveBeenCalled();
+  } finally { spy.mockRestore(); }
+});
+
+test('a run created before the dispatch instant never qualifies, even by a second', async () => {
+  const early = { id: 8, head_branch: 'ai/issue-3', head_sha: SHA, status: 'completed', created_at: '2026-01-01T00:00:29Z' };
+  const env = setup({ runs: [[early]] });
+  await run(env, { since: '2026-01-01T00:00:30Z', timeoutMs: 1000 });
+  expect(env.github.rest.actions.createWorkflowDispatch).not.toHaveBeenCalled();
+});
