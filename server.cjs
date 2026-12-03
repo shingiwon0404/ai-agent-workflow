@@ -8,6 +8,7 @@ const files = {
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/tasks.js': ['tasks.js', 'text/javascript; charset=utf-8'],
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
+  '/presentation.html': ['presentation.html', 'text/html; charset=utf-8'],
 };
 const port = Number(process.env.PORT || 3000);
 const basePath = (process.env.BASE_PATH || '').replace(/\/$/, '');

@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>한 걸음 · 최종 프로젝트 발표 자료</title>
+  <style>
+    :root { font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; color: #252e28; background: #f6f7f1; }
+    * { box-sizing: border-box; }
+    body { margin: 0; line-height: 1.65; }
+    .wrap { max-width: 960px; margin: 0 auto; padding: 0 28px 64px; }
+    header.top { display: flex; justify-content: space-between; align-items: center; padding: 22px 0; border-bottom: 1px solid #e2e7dd; }
+    header.top a { color: #286b4d; font-weight: 700; text-decoration: none; }
+    nav ul { list-style: none; display: flex; flex-wrap: wrap; gap: 8px 16px; padding: 14px 0; margin: 0; font-size: 14px; }
+    nav a { color: #357b58; }
+    h1 { font-size: clamp(30px, 5vw, 44px); letter-spacing: -.05em; margin: 28px 0 8px; }
+    h2 { font-size: 24px; margin: 0 0 12px; letter-spacing: -.04em; }
+    section { background: #fff; border: 1px solid #e7ebe3; border-radius: 16px; padding: 26px 30px; margin: 22px 0; }
+    .lead { color: #5d6b60; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #eef1ea; vertical-align: top; }
+    th { color: #638674; font-size: 12px; letter-spacing: .08em; }
+    .tbd { display: inline-block; padding: 1px 10px; border-radius: 999px; background: #fff3d6; color: #7a5200; font-weight: 700; }
+    .flow { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; padding: 0; margin: 12px 0; counter-reset: step; }
+    .flow li { counter-increment: step; background: #eef5ef; border-radius: 10px; padding: 8px 12px; font-size: 14px; }
+    .flow li::before { content: counter(step) ". "; color: #638674; font-weight: 700; }
+    .note { background: #fbf4ee; border-left: 4px solid #c9784f; padding: 10px 14px; border-radius: 6px; font-size: 14px; }
+    a { color: #286b4d; }
+    footer { color: #89948a; font-size: 12px; margin-top: 30px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="top">
+      <strong>한 걸음 · 최종 프로젝트</strong>
+      <a href="./">서비스 열기 →</a>
+    </header>
+    <nav aria-label="발표 순서">
+      <ul>
+        <li><a href="#overview">1. 개요</a></li>
+        <li><a href="#requirements">2. 요구사항</a></li>
+        <li><a href="#automation">3. 자동화 흐름</a></li>
+        <li><a href="#tests">4. 테스트와 보호 규칙</a></li>
+        <li><a href="#service">5. 라이브 서비스</a></li>
+        <li><a href="#results">6. 측정 결과</a></li>
+        <li><a href="#cases">7. 실제 검증 사례</a></li>
+        <li><a href="#limits">8. 남은 한계</a></li>
+        <li><a href="#demo">9. 시연 순서</a></li>
+      </ul>
+    </nav>
+
+    <h1 id="title">한 걸음 (Small Steps) 최종 프로젝트 발표 자료</h1>
+    <p class="lead">계정 없이 할 일을 적고 완료하고 지우는 작은 서비스와, 그것을 만든 이슈 기반 AI 에이전트 워크플로를 함께 소개합니다. 이 페이지는 저장소에 기록된 사실만 담았고 추정값은 쓰지 않았습니다.</p>
+
+    <section id="overview" aria-labelledby="overview-h">
+      <h2 id="overview-h">1. 개요와 발표 정보</h2>
+      <table>
+        <tr><th>항목</th><th>내용</th></tr>
+        <tr><td>팀명</td><td><span class="tbd">미정</span></td></tr>
+        <tr><td>발표자</td><td><span class="tbd">미정</span></td></tr>
+        <tr><td>발표일</td><td><span class="tbd">미정</span></td></tr>
+        <tr><td>실제 발표 수행</td><td><span class="tbd">미정</span> — 아직 수행하지 않았습니다. 수행 증빙은 이슈를 닫기 전에 <a href="https://github.com/shingiwon0404/ai-agent-workflow/issues/21">이슈 #21</a>에 기록합니다.</td></tr>
+      </table>
+    </section>
+
+    <section id="requirements" aria-labelledby="req-h">
+      <h2 id="req-h">2. 요구사항과 이슈 ↔ PR 대응</h2>
+      <p>서비스는 할 일을 추가·완료 표시·삭제하고 같은 브라우저에 저장합니다. 자세한 표는 <a href="https://github.com/shingiwon0404/ai-agent-workflow/blob/main/docs/FINAL_PROJECT.md">최종 프로젝트 문서</a>에 있습니다.</p>
+      <table>
+        <tr><th>이슈</th><th>PR</th><th>내용</th><th>상태</th></tr>
+        <tr><td>#1</td><td>#4</td><td>앱과 이슈 워크플로 초기 구성</td><td>병합</td></tr>
+        <tr><td>#3</td><td>#5</td><td>할 일 완료 표시</td><td>병합</td></tr>
+        <tr><td>#6, #7</td><td>#9, #8</td><td>정보 부족·테스트 실패 진단</td><td>진단 후 닫음</td></tr>
+        <tr><td>#10</td><td>#11</td><td>설계 선행·취소·저장소 복구 보완</td><td>병합</td></tr>
+        <tr><td>#13</td><td>#14</td><td>설계·구현 Codex 단계 분리</td><td>병합</td></tr>
+        <tr><td>#12</td><td>#15</td><td>남은 할 일 개수 표시</td><td>병합</td></tr>
+        <tr><td>#19</td><td>#24</td><td>GitHub Pages 게시</td><td>병합</td></tr>
+        <tr><td>#18</td><td>#25</td><td>리뷰 게이트 설치(1단계)</td><td>소유자 예외 병합</td></tr>
+        <tr><td>#26</td><td>#27</td><td>자동 리뷰 활성화(2단계)</td><td>병합</td></tr>
+        <tr><td>#32</td><td>#35</td><td>봇 CI 완료 후 자동 리뷰 깨우기</td><td>병합</td></tr>
+        <tr><td>#16</td><td>#17</td><td>완료 항목 일괄 삭제</td><td>병합 보류 (PR 열림)</td></tr>
+        <tr><td>#21</td><td>이 변경</td><td>발표 자료 준비와 실제 수행</td><td>자료 준비 / 실제 발표 미정</td></tr>
+      </table>
+    </section>
+
+    <section id="automation" aria-labelledby="auto-h">
+      <h2 id="auto-h">3. 자동화 흐름</h2>
+      <ol class="flow">
+        <li>이슈</li>
+        <li>설계 문서(spec) 선행 커밋</li>
+        <li>구현</li>
+        <li>테스트</li>
+        <li>봇 PR</li>
+        <li>독립 리뷰</li>
+        <li>소유자 승인·병합</li>
+      </ol>
+      <p>PR 작성자가 봇이므로 소유자의 승인이 유효하고, 에이전트는 승인이나 병합을 대신하지 않습니다. 동작은 <a href="https://github.com/shingiwon0404/ai-agent-workflow/blob/main/docs/AUTOMATIC_REVIEW.md">자동 PR 리뷰 운영</a>과 <a href="https://github.com/shingiwon0404/ai-agent-workflow/blob/main/docs/OPERATIONS.md">운영 안내</a>를 따릅니다.</p>
+    </section>
+
+    <section id="tests" aria-labelledby="tests-h">
+      <h2 id="tests-h">4. 테스트와 보호 규칙</h2>
+      <ul>
+        <li>main은 PR로만 바뀝니다. 필수 검사 5개: Unit tests, E2E tests, Issue linkage, Spec first, Review gate.</li>
+        <li>네이티브 코드소유자 승인 1개가 필요하고 관리자 우회는 허용하지 않으며, 병합은 소유자가 직접 합니다.</li>
+        <li>Pages는 보호된 main의 정확한 SHA를 다시 테스트한 뒤 <code>public</code> 디렉터리만 게시합니다.</li>
+      </ul>
+    </section>
+
+    <section id="service" aria-labelledby="service-h">
+      <h2 id="service-h">5. 라이브 서비스 (GitHub Pages)</h2>
+      <p><a href="./">한 걸음 서비스 열기</a> — 공개 HTTPS 주소에서 추가·완료·새로고침·삭제를 확인했습니다(<a href="https://github.com/shingiwon0404/ai-agent-workflow/issues/19">이슈 #19</a> / <a href="https://github.com/shingiwon0404/ai-agent-workflow/pull/24">PR #24</a>). 데이터는 해당 사이트의 현재 브라우저에만 저장됩니다.</p>
+    </section>
+
+    <section id="results" aria-labelledby="results-h">
+      <h2 id="results-h">6. 측정 결과 (문서에 기록된 값만)</h2>
+      <table>
+        <tr><th>항목</th><th>값</th><th>출처</th></tr>
+        <tr><td>이슈 생성 → PR 생성</td><td>1시간 37분 27초 (초기 구성·인증·승인 대기 포함)</td><td><a href="https://github.com/shingiwon0404/ai-agent-workflow/blob/main/docs/DEMO.md">시연 기록</a></td></tr>
+        <tr><td>자동 실행 시작 → PR 생성</td><td>2분 5초 (전체 자동 실행 완료 2분 12초)</td><td>시연 기록</td></tr>
+        <tr><td>#10 보완 로컬 검증</td><td>Unit 46개 · E2E 10개 통과</td><td><a href="https://github.com/shingiwon0404/ai-agent-workflow/blob/main/docs/HARDENING_RESULTS.md">보완 결과</a></td></tr>
+        <tr><td>#16 재실행 독립 리뷰 하니스</td><td>Unit 95 · E2E 12</td><td>보완 결과</td></tr>
+        <tr><td>PR #17 메타데이터 복구 후</td><td>검사 11/11 통과</td><td>보완 결과</td></tr>
+      </table>
+      <p class="note">새 두 단계(설계·구현) 방식의 전체 소요 시간은 기록된 값이 없어 이 페이지에 쓰지 않았습니다.</p>
+    </section>
+
+    <section id="cases" aria-labelledby="cases-h">
+      <h2 id="cases-h">7. 실제 검증 사례</h2>
+      <ul>
+        <li><strong>#16 재실행:</strong> main에서 Issue agent를 다시 실행해 PR #17이 갱신되고 CI와 독립 리뷰 승인을 확인했습니다.</li>
+        <li><strong>메타데이터 제거·복구:</strong> PR 본문에서 <code>Closes #16</code>을 지우자 필수 검사 3개가 실패해 병합이 막혔고, 복구하자 같은 head에서 다시 통과했습니다.</li>
+        <li><strong>#29 증빙 보고서 하드닝:</strong> 출처를 확인할 수 없는 값은 <code>unknown</code>으로 표시하고 제목을 이스케이프하며 운영 안내를 보강했습니다.</li>
+        <li><strong>#32 / PR #35:</strong> 봇이 실행한 CI는 <code>workflow_run</code>을 만들지 않아 자동 리뷰가 깨어나지 않던 문제를, CI 완료 후 Issue agent가 리뷰를 dispatch하도록 고쳐 병합했습니다. 병합 후 실제 관찰은 기록되지 않았습니다.</li>
+      </ul>
+      <p>근거: <a href="https://github.com/shingiwon0404/ai-agent-workflow/blob/main/docs/HARDENING_RESULTS.md">보완 결과</a>, <a href="https://github.com/shingiwon0404/ai-agent-workflow/blob/main/docs/FINAL_PROJECT.md">최종 프로젝트</a>.</p>
+    </section>
+
+    <section id="limits" aria-labelledby="limits-h">
+      <h2 id="limits-h">8. 남은 한계</h2>
+      <ul>
+        <li>완료 항목 일괄 삭제(#16 / PR #17)는 사용자 요청으로 병합하지 않고 보류 중입니다.</li>
+        <li>실제 발표는 아직 수행하지 않았고 팀명·발표자·발표일은 미정입니다.</li>
+        <li>설계 검사는 작성 순서와 형식을 검증할 뿐 내용의 타당성은 사람 리뷰가 판단합니다.</li>
+        <li>API 확인과 게시 사이의 상태 변경 경쟁은 원자적으로 막을 수 없습니다.</li>
+      </ul>
+    </section>
+
+    <section id="demo" aria-labelledby="demo-h">
+      <h2 id="demo-h">9. 시연 순서</h2>
+      <ol>
+        <li>서비스를 열고 할 일을 추가한 뒤 완료 표시하고 새로고침해 저장을 확인합니다.</li>
+        <li>항목을 삭제해 빈 상태 문구를 확인합니다.</li>
+        <li><a href="https://github.com/shingiwon0404/ai-agent-workflow/pull/5">PR #5</a>에서 spec 커밋 → 구현 → CI → 승인·병합 흐름을 보여 줍니다.</li>
+        <li><a href="https://github.com/shingiwon0404/ai-agent-workflow/pull/17">PR #17</a>의 필수 검사와 본문 복구 이력을 보여 줍니다.</li>
+        <li>Actions의 Evidence report 실행 결과를 보여 줍니다.</li>
+      </ol>
+      <p>세부 스크립트는 <a href="https://github.com/shingiwon0404/ai-agent-workflow/blob/main/docs/PRESENTATION.md">발표 구성 문서</a>에 있습니다.</p>
+    </section>
+
+    <footer>팀명·발표자·발표일: 미정 · 실제 발표 미수행</footer>
+  </div>
+</body>
+</html>
