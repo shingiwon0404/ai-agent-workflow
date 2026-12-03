@@ -8,7 +8,8 @@ async function wake({ github, context, core, branch, sha, number, since, sleep =
   if (!branch || !/^[a-f0-9]{40}$/.test(sha || '')) throw new Error('Branch and exact SHA required.');
   // Only runs created at or after the instant this agent dispatched its CI qualify, so earlier or
   // unrelated dispatches of the same branch and SHA can never stand in for the agent's own run.
-  const started = Date.parse(since);
+  // GitHub reports run creation at whole-second precision, so compare from the start of the dispatch second.
+  const started = Math.floor(Date.parse(since) / 1000) * 1000;
   if (!Number.isFinite(started)) throw new Error('The CI dispatch time is required.');
   const findPull = async () => {
     const pull = number
@@ -30,7 +31,7 @@ async function wake({ github, context, core, branch, sha, number, since, sleep =
   for (;;) {
     if (Date.now() >= deadline) return notice('CI did not complete within the time limit; the scheduled review will pick it up.');
     if (await headSha() !== sha) return notice('the branch moved or was deleted after the tested commit.');
-    const runs = (await github.rest.actions.listWorkflowRuns({ ...context.repo, workflow_id: 'ci.yml', head_sha: sha, event: 'workflow_dispatch', per_page: 20 })).data.workflow_runs
+    const runs = (await github.rest.actions.listWorkflowRuns({ ...context.repo, workflow_id: 'ci.yml', head_sha: sha, branch, event: 'workflow_dispatch', per_page: 100 })).data.workflow_runs
       .filter(r => r.head_sha === sha && r.head_branch === branch && new Date(r.created_at).getTime() >= started);
     const done = runs.length > 0 && runs.every(r => r.status === 'completed');
     const seen = done ? runs.map(r => r.id).sort().join(',') : '';

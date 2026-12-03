@@ -171,3 +171,11 @@ test('a run created before the dispatch instant never qualifies, even by a secon
   await run(env, { since: '2026-01-01T00:00:30Z', timeoutMs: 1000 });
   expect(env.github.rest.actions.createWorkflowDispatch).not.toHaveBeenCalled();
 });
+
+test('accepts a run reported at whole-second precision within the dispatch second and filters runs by branch', async () => {
+  const sameSecond = { id: 9, head_branch: 'ai/issue-3', head_sha: SHA, status: 'completed', created_at: '2026-01-01T00:00:30Z' };
+  const env = setup({ runs: [[sameSecond]] });
+  await run(env, { since: '2026-01-01T00:00:30.400Z' });
+  expect(env.github.rest.actions.createWorkflowDispatch).toHaveBeenCalledTimes(1);
+  expect(env.github.rest.actions.listWorkflowRuns).toHaveBeenCalledWith(expect.objectContaining({ branch: 'ai/issue-3', per_page: 100 }));
+});
