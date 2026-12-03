@@ -368,6 +368,9 @@ jobs:
     needs: [implement, push, unit, e2e]
     if: always() && needs.implement.outputs.ready == 'true' && needs.push.result == 'success' && needs.push.outputs.allowed == 'true'
     runs-on: ubuntu-latest
+    outputs:
+      dispatched: ${{ steps.dispatch.outcome == 'success' && steps.dispatch.outputs.stopped != 'true' }}
+      dispatched_at: ${{ steps.dispatch.outputs.at }}
     permissions:
       actions: write
       contents: read
@@ -417,6 +420,7 @@ jobs:
             }
             const ref = await github.rest.git.getRef({ ...context.repo, ref: `heads/${process.env.BRANCH}` });
             if (ref.data.object.sha !== process.env.EXPECTED_SHA) throw new Error('The branch changed after testing. Retry the issue.');
+            core.setOutput('at', new Date().toISOString());
             await github.rest.actions.createWorkflowDispatch({ ...context.repo, workflow_id: 'ci.yml', ref: process.env.BRANCH });
       - name: Report outcome
         if: always() && steps.pr.outputs.stopped != 'true' && steps.dispatch.outputs.stopped != 'true'
@@ -433,6 +437,30 @@ jobs:
             const result = process.env.PR_URL ? `Pull request: ${process.env.PR_URL}` : 'Pull request creation failed; check the run logs and retry.';
             await require('./automation/comments.cjs').status(github, context, Number(process.env.ISSUE_NUMBER), `${result}\n\nUnit: ${process.env.UNIT_RESULT}; E2E: ${process.env.E2E_RESULT}; CI dispatch: ${process.env.DISPATCH_RESULT}. [Run](${url})`);
 
+  wake_review:
+    name: Wake the automatic review after CI
+    needs: [implement, publish]
+    if: needs.publish.outputs.dispatched == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1
+        env:
+          BRANCH: ${{ needs.implement.outputs.branch }}
+          EXPECTED_SHA: ${{ needs.implement.outputs.sha }}
+          DISPATCHED_AT: ${{ needs.publish.outputs.dispatched_at }}
+        with:
+          script: |
+            await require('./automation/wake-review.cjs').wake({github, context, core, branch: process.env.BRANCH, sha: process.env.EXPECTED_SHA, since: process.env.DISPATCHED_AT});
+
   release_pr:
     if: github.event_name == 'workflow_dispatch' && inputs.release_branch != ''
     runs-on: ubuntu-latest
@@ -443,6 +471,7 @@ jobs:
       actions: write
     outputs:
       number: ${{ steps.publish.outputs.number }}
+      dispatched_at: ${{ steps.publish.outputs.at }}
     steps:
       - id: publish
         uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea
@@ -466,6 +495,7 @@ jobs:
             if (pull && pull.user.login === context.repo.owner) throw new Error('Use a new branch and let the bot create the maintenance PR so the owner can review it.');
             if (!pull) pull = (await github.rest.pulls.create({...context.repo,head:process.env.BRANCH,base,title:`Release: ${issue.title}`,body:`Closes #${number}\n\nDesign: docs/specs/issue-${number}.md was committed before implementation. Exact release SHA: ${process.env.SHA}.\n\nUnit/E2E and independent review are required. Required checks and one native CODEOWNERS approval remain enforced, and the owner merges personally. The broader workflow expansion remains held in PR #22.`})).data;
             core.setOutput('number',String(pull.number));
+            core.setOutput('at',new Date().toISOString());
             await github.rest.actions.createWorkflowDispatch({...context.repo,workflow_id:'ci.yml',ref:process.env.BRANCH});
   release_review:
     needs: release_pr
@@ -481,3 +511,26 @@ jobs:
       number: ${{ needs.release_pr.outputs.number }}
       sha: ${{ inputs.expected_sha }}
     secrets: inherit
+  release_wake:
+    name: Wake the automatic review after release CI
+    needs: release_pr
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1
+        env:
+          BRANCH: ${{ inputs.release_branch }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          PULL_NUMBER: ${{ needs.release_pr.outputs.number }}
+          DISPATCHED_AT: ${{ needs.release_pr.outputs.dispatched_at }}
+        with:
+          script: |
+            await require('./automation/wake-review.cjs').wake({github, context, core, branch: process.env.BRANCH, sha: process.env.EXPECTED_SHA, number: process.env.PULL_NUMBER, since: process.env.DISPATCHED_AT});

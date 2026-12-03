@@ -5,7 +5,7 @@
 1. 이 프로젝트를 공개 저장소의 기본 브랜치 `main`에 올리고 Actions와 Issues를 활성화한다. 최초 구성은 자동화가 아직 없으므로 사람이 부트스트랩 이슈와 최초 커밋을 연결한다.
 2. 저장소 Settings → Secrets and variables → Actions에 OpenAI 인증값을 `OPENAI_API_KEY`로 등록한다. 값은 파일, 이슈 또는 채팅에 기록하지 않는다. OpenAI API 사용은 비용이 발생할 수 있다. 별도의 GitHub App이나 개인 GitHub 토큰은 필요하지 않다.
 3. Settings → Actions → General에서 Actions와 **Allow GitHub Actions to create and approve pull requests** 설정을 켠다. GitHub는 생성과 승인 허용을 하나의 설정으로 제공하지만 이 워크플로우는 PR을 승인하지 않는다. 기본 워크플로 권한은 읽기로 유지하고 필요한 잡에만 쓰기 권한을 부여한다.
-4. GitHub Actions 봇이 브랜치와 PR을 만들고 `workflow_dispatch`로 별도 CI를 실행한다. 봇이 유발한 `pull_request` 검사에는 GitHub가 별도 실행 승인을 요구할 수 있으므로 PR의 검사 상태와 승인 안내를 확인한다.
+4. GitHub Actions 봇이 브랜치와 PR을 만들고 `workflow_dispatch`로 별도 CI를 실행한다. CI가 끝나면 Issue agent가 자동 리뷰를 같은 SHA로 dispatch하므로 수동 dispatch는 필요하지 않다(실제 관찰 전까지는 미확인). 봇이 유발한 `pull_request` 검사에는 GitHub가 별도 실행 승인을 요구할 수 있으므로 PR의 검사 상태와 승인 안내를 확인한다.
 5. `main`의 branch protection 또는 이에 상응하는 ruleset에서 PR을 필수로 하고, 승인 리뷰 1개 이상, `Unit tests`와 `E2E tests` 통과, 최신 기준 브랜치 확인을 요구한다. 관리자 우회도 제한한다. 규칙은 실제 검사 이름과 함께 저장소 설정에서 확인한다.
 
 현재 보호 규칙은 Unit tests, E2E tests, Issue linkage, Spec first, Review gate와 네이티브 코드소유자 승인 1개를 요구한다. main에는 직접 푸시를 막는 별도 업데이트 제한(ruleset의 "Restrict updates")을 두지 않는다. 소유자가 2026-12-02에 해제했으며, 현재 ruleset "Owner-controlled main updates"는 활성 상태이지만 켜진 규칙이 없다. 위 보호는 클래식 branch protection이 맡고(PR 필수, 필수 승인 1개, 코드소유자 리뷰, 최신 기준 브랜치와 대화 해결 요구, 우회 불허), 병합은 소유자가 PR 화면에서 직접 한다. 설정은 2026-12-03 저장소 Settings에서 직접 확인했다. 소유자 인증은 로컬 Git 로그인에 남으며 Actions에 저장하지 않는다. 자동 리뷰의 이벤트·증빙·재시도는 [자동 리뷰 운영](AUTOMATIC_REVIEW.md)을 따른다. 공유 Actions 상태만으로 소유자 승인을 대신할 수 없다.

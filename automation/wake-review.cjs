@@ -1,0 +1,49 @@
+// Runs default-branch code only. GitHub starts no workflow_run for CI runs whose actor is
+// github-actions[bot], so the bot that dispatched CI dispatches the review after that CI completes.
+const defaultSleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+async function wake({ github, context, core, branch, sha, number, since, sleep = defaultSleep, intervalMs = 30000, timeoutMs = 40 * 60000 }) {
+  const main = context.payload.repository.default_branch;
+  const notice = message => core.notice(`Review wake-up skipped: ${message}`);
+  if (!branch || !/^[a-f0-9]{40}$/.test(sha || '')) throw new Error('Branch and exact SHA required.');
+  // Only runs created at or after the instant this agent dispatched its CI qualify, so earlier or
+  // unrelated dispatches of the same branch and SHA can never stand in for the agent's own run.
+  // GitHub reports run creation at whole-second precision, so compare from the start of the dispatch second.
+  const started = Math.floor(Date.parse(since) / 1000) * 1000;
+  if (!Number.isFinite(started)) throw new Error('The CI dispatch time is required.');
+  const findPull = async () => {
+    const pull = number
+      ? (await github.rest.pulls.get({ ...context.repo, pull_number: Number(number) })).data
+      : (await github.rest.pulls.list({ ...context.repo, head: `${context.repo.owner}:${branch}`, base: main, state: 'open', per_page: 2 })).data[0];
+    return pull?.state === 'open' && pull.base.ref === main && pull.head.ref === branch && pull.head.repo?.full_name === `${context.repo.owner}/${context.repo.repo}` ? pull : null;
+  };
+  // A deleted branch is a quiet skip, not a failed job.
+  const headSha = async () => {
+    try { return (await github.rest.git.getRef({ ...context.repo, ref: `heads/${branch}` })).data.object.sha; }
+    catch (e) { if (e.status === 404) return null; throw e; }
+  };
+  if (!await findPull()) return notice('no open same-repository PR for the branch.');
+  const deadline = Date.now() + timeoutMs;
+  // The dispatch API returns no run id, so every matching run created since this agent started must be
+  // complete (an overlapping manual dispatch cannot end the wait early) and the same completed set must be
+  // seen on two consecutive polls (a just-dispatched run missing from the listing cannot be skipped).
+  let confirmed = '';
+  for (;;) {
+    if (Date.now() >= deadline) return notice('CI did not complete within the time limit; the scheduled review will pick it up.');
+    if (await headSha() !== sha) return notice('the branch moved or was deleted after the tested commit.');
+    const runs = (await github.rest.actions.listWorkflowRuns({ ...context.repo, workflow_id: 'ci.yml', head_sha: sha, branch, event: 'workflow_dispatch', per_page: 100 })).data.workflow_runs
+      .filter(r => r.head_sha === sha && r.head_branch === branch && new Date(r.created_at).getTime() >= started);
+    const done = runs.length > 0 && runs.every(r => r.status === 'completed');
+    const seen = done ? runs.map(r => r.id).sort().join(',') : '';
+    if (done && seen === confirmed) { if (Date.now() >= deadline) return notice('CI completed after the time limit; the scheduled review will pick it up.'); break; }
+    confirmed = seen;
+    await sleep(intervalMs);
+  }
+  // Revalidate immediately before dispatching: the PR may have closed or the branch moved while waiting.
+  const current = await findPull(), head = await headSha();
+  if (!current || head !== sha || Date.now() >= deadline) return notice('the PR closed or the branch changed while waiting for CI.');
+  await github.rest.actions.createWorkflowDispatch({ ...context.repo, workflow_id: 'pr-review.yml', ref: main, inputs: { pull_number: String(current.number), expected_sha: sha } });
+  core.notice(`Dispatched the automatic review for PR #${current.number} at ${sha.slice(0, 7)}.`);
+}
+
+module.exports = { wake };
