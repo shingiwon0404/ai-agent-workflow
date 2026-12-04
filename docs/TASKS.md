@@ -41,3 +41,14 @@
 - [ ] 발표 자료 준비 완료, 실제 발표 수행은 미정 — #21 (팀명·발표자·발표일 미정; 자료: Pages의 `presentation.html`과 [발표 구성](PRESENTATION.md), 발표 수행 증빙은 별도 후속 이슈(아직 미생성, 소유자가 만든다)에서 기록)
 - [ ] 봇 CI 완료 후 자동 리뷰 깨우기 — #32 (원인: 봇이 실행한 CI는 `workflow_run`을 만들지 않음; Issue agent가 CI 완료 후 리뷰를 dispatch하도록 구현, 병합 후 실제 관찰은 미확인)
 - [x] 앱 기능 #16/PR #17은 사용자 요청에 따라 병합하지 않고 2026-12-04에 닫음 (새 main 워크플로 재실행과 독립 리뷰 승인은 #23에서 확인, `ai/issue-16` 브랜치 삭제, 이슈 #16은 계획 없음으로 종료)
+
+## CI 실행 승인 대기와 리뷰 복구 — [이슈 #41](https://github.com/shingiwon0404/ai-agent-workflow/issues/41)
+
+- [x] PR #40의 승인 대기 원인 확인: 최신 PR CI 47277001165 attempt 1은 `action_required`, 이전 dispatch CI는 성공. 기존 Gate가 승인 대기를 실패로 분류함
+- [x] [선행 설계](specs/issue-41.md)를 구현 전에 `d81bb3d`로 커밋
+- [x] 리뷰 준비·게시·깨우기의 최신 공식 CI 판정을 `automation/ci-policy.cjs`로 통합하고 승인 대기를 pending으로 안내
+- [x] 기존 dispatch 대응을 유지하면서 최신 PR CI와 같은 ID의 재실행 번호까지 대기·재확인
+- [x] 승인 대기·성공/실패 재실행·최신 실행 선택·게시 직전 대기·브랜치 변경 회귀 검사
+- [x] 로컬 검증: 전체 Unit 139개 통과 후 최종 브랜치 가드 보완과 추가 테스트를 포함한 대기 로직 Unit 31개 재통과. Pages 경로 Chromium E2E 14개 통과. Node.js 24.11.1 임시 런타임 사용
+- [ ] PR 필수 검사·코드소유자 리뷰 및 main 병합
+- [ ] main 반영 후 새 봇 PR의 실제 승인·재실행 자동 복구 관찰 기록

@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { artifactJSON } = require('./artifact-json.cjs');
+const { inspectCI, ciReportsPassed } = require('./ci-policy.cjs');
 const { evaluate: evaluateEvidence } = require('./harness-evidence.cjs');
 const fingerprint = issue => createHash('sha256').update(JSON.stringify([issue.title || '', issue.body || ''])).digest('hex');
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -161,48 +162,9 @@ async function cached(github, context, pull, identity, { base, ownerApproved } =
   } catch (e) { if ([404, 410].includes(e.status)) return null; throw e; }
 }
 
-function ciReportsPassed(unit, e2e) {
-  const cases = unit?.testResults?.flatMap(s => s.assertionResults || []) || [];
-  return unit?.success === true && unit.numFailedTests === 0 && unit.numTotalTests > 0 && unit.numPassedTests === unit.numTotalTests && cases.length === unit.numTotalTests && cases.every(a => a.status === 'passed')
-    && e2e?.stats?.expected > 0 && e2e.stats.unexpected === 0;
-}
-
-// Mandatory official CI: the latest run of the default-branch ci.yml workflow for this head must have
-// completed successfully with both Unit and E2E jobs passing in that same run. Its uploaded reports
-// are checked while they exist; after expiry the fresh harness evidence carries the test proof.
+// Preserve the public string API; prepare, publish and wake use the same detailed policy.
 async function ciState(github, context, sha) {
-  const workflow = (await github.rest.actions.getWorkflow({ ...context.repo, workflow_id: 'ci.yml' })).data;
-  const runs = await github.paginate(github.rest.actions.listWorkflowRuns, { ...context.repo, workflow_id: workflow.id, head_sha: sha, per_page: 100 });
-  const latest = runs.filter(r => r.head_sha === sha && r.workflow_id === workflow.id && r.path?.startsWith('.github/workflows/ci.yml') && ['pull_request', 'workflow_dispatch', 'push'].includes(r.event))
-    .sort((a, b) => b.id - a.id)[0];
-  if (!latest || latest.status !== 'completed') return 'pending';
-  if (latest.conclusion !== 'success') return 'failure';
-  // A partial rerun re-executes only some jobs, so 'latest' would omit the untouched ones; fetch every
-  // attempt and judge each required job by its own most recent execution.
-  const all = await github.paginate(github.rest.actions.listJobsForWorkflowRun, { ...context.repo, run_id: latest.id, filter: 'all', per_page: 100 });
-  const jobs = [];
-  for (const job of all) {
-    const index = jobs.findIndex(j => j.name === job.name);
-    if (index < 0) jobs.push(job);
-    else if ((job.run_attempt ?? 0) > (jobs[index].run_attempt ?? 0)) jobs[index] = job;
-  }
-  for (const name of ['Unit tests', 'E2E tests']) if (jobs.find(j => j.name === name)?.conclusion !== 'success') return 'failure';
-  const { data } = await github.rest.actions.listWorkflowRunArtifacts({ ...context.repo, run_id: latest.id, per_page: 100 });
-  // Each report belongs to the attempt of the job that produced it; after a partial rerun the two
-  // successful jobs can come from different attempts. Older runs used names without an attempt.
-  const report = (prefix, job) => {
-    const attempt = jobs.find(j => j.name === job).run_attempt ?? latest.run_attempt;
-    return data.artifacts.find(a => a.name === `${prefix}-${latest.id}-${attempt}`) || data.artifacts.find(a => a.name === `${prefix}-${latest.id}`);
-  };
-  const unit = report('unit-report', 'Unit tests'), e2e = report('e2e-report', 'E2E tests');
-  // Reports are checked while they still exist; once expired or removed, the successful jobs plus the
-  // fresh harness evidence carry the proof, so a missing report must not block an unchanged PR.
-  // A fresh run must still provide both reports; only a run older than the retention window may lack them.
-  const aged = Date.now() - new Date(latest.created_at || 0).getTime() > 14 * 24 * 3600 * 1000;
-  const present = unit && e2e && !unit.expired && !e2e.expired;
-  if (!present && !aged && !(unit?.expired && e2e?.expired)) return 'failure';
-  if (present && !ciReportsPassed(await artifactJSON(github, context, unit, 'unit-results.json'), await artifactJSON(github, context, e2e, 'e2e-results.json'))) return 'failure';
-  return 'success';
+  return (await inspectCI(github, context, sha)).state;
 }
 
 function validVerdict(value) {
@@ -230,9 +192,8 @@ async function prepare({ github, context, core, number, sha, directory }) {
     const review = await reviews(github, context, pull);
     if (review.requested) { await status(github, context, sha, 'Review gate', 'failure', 'Current reviewer requested changes.'); return; }
     if (pull.draft) { await status(github, context, sha, 'Review gate', 'pending', 'Waiting for a ready PR.'); return; }
-    const ci = await ciState(github, context, sha);
-    if (ci === 'failure') { await status(github, context, sha, 'Review gate', 'failure', 'Mandatory Unit/E2E CI failed.'); return; }
-    if (ci !== 'success') { await status(github, context, sha, 'Review gate', 'pending', 'Waiting for mandatory Unit/E2E CI.'); return; }
+    const ci = await inspectCI(github, context, sha, { branch: pull.head.ref });
+    if (ci.state !== 'success') { await status(github, context, sha, 'Review gate', ci.state, ci.description); return; }
     if (!review.owner && await toolingChanged(github, context, pull)) { await status(github, context, sha, 'Review gate', 'pending', 'Dependency or CI definition changes need owner approval at this head.'); return; }
     const prior = context.payload.inputs?.force === 'true' ? null : await cached(github, context, pull, identity, { base, ownerApproved: review.owner });
     if (prior) { await status(github, context, sha, 'Review gate', prior.verdict.approved ? 'success' : 'failure', `${prior.verdict.approved ? 'AI' : 'Rejected'}:${identity}`, prior.target); return; }
@@ -262,11 +223,12 @@ async function publish({ github, context, snapshot, verdict, evidence, failure }
     if (current.identity !== snapshot.identity || current.base !== snapshot.base) { await status(github, context, snapshot.sha, 'Review gate', 'failure', 'Review metadata/base/requirements changed.'); return; }
     const review = await reviews(github, context, current.pull);
     const tests = evidence ? evaluateEvidence(evidence, { sha: snapshot.sha, base: snapshot.base, ownerApproved: review.owner }) : { ok: false, reason: 'Trusted harness produced no evidence.' };
-    const ci = await ciState(github, context, snapshot.sha);
+    const ci = await inspectCI(github, context, snapshot.sha, { branch: current.pull.head.ref });
     // The owner approval that allowed tooling changes in prepare must still hold at publication.
     const toolingBlocked = !review.owner && await toolingChanged(github, context, current.pull, snapshot.base);
-    const blocked = failure || (review.requested ? 'Current reviewer requested changes.' : toolingBlocked ? 'Dependency or CI definition changes need owner approval at this head.' : !tests.ok ? tests.reason :ci !== 'success' ? `Mandatory Unit/E2E CI is ${ci === 'failure' ? 'failing' : 'not complete'}.` : null);
+    const blocked = failure || (review.requested ? 'Current reviewer requested changes.' : toolingBlocked ? 'Dependency or CI definition changes need owner approval at this head.' : !tests.ok ? tests.reason : null);
     if (blocked) { await status(github, context, snapshot.sha, 'Review gate', 'failure', blocked); return; }
+    if (ci.state !== 'success') { await status(github, context, snapshot.sha, 'Review gate', ci.state, ci.description); return; }
     verdict = validVerdict(verdict);
     await status(github, context, snapshot.sha, 'Review gate', verdict.approved ? 'success' : 'failure', `${verdict.approved ? 'AI' : 'Rejected'}:${snapshot.identity}`);
     const marker = '<!-- automatic-pr-review -->';
