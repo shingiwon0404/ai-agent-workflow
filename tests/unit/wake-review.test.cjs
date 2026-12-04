@@ -128,7 +128,7 @@ test('waits for every overlapping same-branch dispatch and for the completed set
   const mk = (id, status) => ({ id, head_branch: 'ai/issue-3', head_sha: SHA, status, created_at: '2026-01-01T00:05:00Z' });
   const env = setup({ runs: [[mk(8, 'completed')], [mk(8, 'completed'), mk(9, 'queued')], [mk(8, 'completed'), mk(9, 'completed')]] });
   await run(env);
-  expect(env.github.rest.actions.listWorkflowRuns).toHaveBeenCalledTimes(4);
+  expect(env.github.rest.actions.listWorkflowRuns).toHaveBeenCalledTimes(5);
   expect(env.github.rest.actions.createWorkflowDispatch).toHaveBeenCalledTimes(1);
 });
 
@@ -229,7 +229,7 @@ test.each(['failure', 'cancelled', 'timed_out'])('dispatches a reevaluation afte
 
 test('resumes waiting when the final CI inspection discovers a new approval-blocked run', async () => {
   const first = official(10), approval = official(11, { conclusion: 'action_required' }), passed = { ...approval, conclusion: 'success', run_attempt: 2 };
-  const env = setup({ officialRuns: [[first], [first], [approval], [approval], [passed]] });
+  const env = setup({ officialRuns: [[first], [first], [first], [first], [approval], [approval], [passed]] });
   await run(env);
   expect(env.sleep).toHaveBeenCalledTimes(4);
   expect(env.github.rest.actions.createWorkflowDispatch).toHaveBeenCalledTimes(1);
@@ -279,4 +279,16 @@ test('rechecks the branch after the final CI report lookup before dispatch', asy
   await run(env);
   expect(lookups).toBe(3);
   expect(env.github.rest.actions.createWorkflowDispatch).not.toHaveBeenCalled();
+});
+
+test('refreshes overlapping dispatch attempts during final confirmation even when latest official CI is unchanged', async () => {
+  const mk = (id, over = {}) => ({ ...official(id, { event: 'workflow_dispatch', ...over }), created_at: '2026-01-01T00:05:00Z' });
+  const original = [mk(8), mk(9)];
+  const rerunning = [mk(8, { run_attempt: 2, status: 'in_progress', conclusion: null }), mk(9)];
+  const completed = [mk(8, { run_attempt: 2 }), mk(9)];
+  const env = setup({ runs: [original, original, rerunning, rerunning, completed], officialRuns: [[official(10)]] });
+  env.sleep.mockImplementation(async () => expect(env.github.rest.actions.createWorkflowDispatch).not.toHaveBeenCalled());
+  await run(env);
+  expect(env.sleep).toHaveBeenCalledTimes(4);
+  expect(env.github.rest.actions.createWorkflowDispatch).toHaveBeenCalledTimes(1);
 });

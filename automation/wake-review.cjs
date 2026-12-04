@@ -30,24 +30,28 @@ async function wake({ github, context, core, branch, sha, number, since, sleep =
   // PR/dispatch/push CI used by the review itself, not just the agent's own successful dispatch.
   // Confirm IDs AND attempts twice, because approval/rerun reuses the original run ID.
   const identity = ci => [ci.runId, ci.runAttempt, ci.state, ci.reason];
+  const correlatedRuns = async () => (await github.rest.actions.listWorkflowRuns({ ...context.repo, workflow_id: 'ci.yml', head_sha: sha, branch, event: 'workflow_dispatch', per_page: 100 })).data.workflow_runs
+    .filter(r => r.head_sha === sha && r.head_branch === branch && new Date(r.created_at).getTime() >= started);
+  const settled = runs => runs.length > 0 && runs.every(r => classifyRun(r).state !== 'pending');
+  const runIdentity = runs => runs.map(r => [r.id, r.run_attempt ?? 1, r.status, r.conclusion]).sort((a, b) => a[0] - b[0]);
   let confirmed = '';
   for (;;) {
     if (Date.now() >= deadline) return notice('CI did not complete within the time limit; the scheduled review will pick it up.');
     if (await headSha() !== sha) return notice('the branch moved or was deleted after the tested commit.');
-    const runs = (await github.rest.actions.listWorkflowRuns({ ...context.repo, workflow_id: 'ci.yml', head_sha: sha, branch, event: 'workflow_dispatch', per_page: 100 })).data.workflow_runs
-      .filter(r => r.head_sha === sha && r.head_branch === branch && new Date(r.created_at).getTime() >= started);
-    const ownDone = runs.length > 0 && runs.every(r => classifyRun(r).state !== 'pending');
+    const runs = await correlatedRuns();
+    const ownDone = settled(runs);
     const ci = ownDone ? await inspectCI(github, context, sha, { branch }) : null;
     const done = ownDone && ci.state !== 'pending';
-    const seen = done ? JSON.stringify([runs.map(r => [r.id, r.run_attempt ?? 1, r.status, r.conclusion]).sort((a, b) => a[0] - b[0]), identity(ci)]) : '';
+    const seen = done ? JSON.stringify([runIdentity(runs), identity(ci)]) : '';
     if (done && seen === confirmed) {
       if (Date.now() >= deadline) return notice('CI completed after the time limit; the scheduled review will pick it up.');
       // Revalidate CI first, then the PR/branch so an expensive report read cannot stale the branch guard.
       const finalCI = await inspectCI(github, context, sha, { branch });
+      const finalRuns = await correlatedRuns();
       if (Date.now() >= deadline) return notice('CI confirmation exceeded the time limit; the scheduled review will pick it up.');
       const current = await findPull(), head = await headSha();
       if (!current || head !== sha || Date.now() >= deadline) return notice('the PR closed or the branch changed while waiting for CI.');
-      if (finalCI.state !== 'pending' && JSON.stringify(identity(finalCI)) === JSON.stringify(identity(ci))) {
+      if (finalCI.state !== 'pending' && settled(finalRuns) && JSON.stringify([runIdentity(finalRuns), identity(finalCI)]) === seen) {
         await github.rest.actions.createWorkflowDispatch({ ...context.repo, workflow_id: 'pr-review.yml', ref: main, inputs: { pull_number: String(current.number), expected_sha: sha } });
         core.notice(`Dispatched the automatic review for PR #${current.number} at ${sha.slice(0, 7)}.`);
         return;

@@ -27,9 +27,10 @@ function latestOfficialRun(runs, workflowId, sha, branch) {
 
 async function inspectCI(github, context, sha, { branch } = {}) {
   const workflow = (await github.rest.actions.getWorkflow({ ...context.repo, workflow_id: 'ci.yml' })).data;
-  const runs = await github.paginate(github.rest.actions.listWorkflowRuns, { ...context.repo, workflow_id: workflow.id, head_sha: sha, ...(branch ? { branch } : {}), per_page: 100 });
-  const latest = latestOfficialRun(runs, workflow.id, sha, branch);
-  const result = { ...classifyRun(latest), runId: latest?.id ?? null, runAttempt: latest ? latest.run_attempt ?? 1 : null };
+  const readLatest = async () => latestOfficialRun(await github.paginate(github.rest.actions.listWorkflowRuns, { ...context.repo, workflow_id: workflow.id, head_sha: sha, ...(branch ? { branch } : {}), per_page: 100 }), workflow.id, sha, branch);
+  const describe = run => ({ ...classifyRun(run), runId: run?.id ?? null, runAttempt: run ? run.run_attempt ?? 1 : null });
+  const latest = await readLatest();
+  const result = describe(latest);
   if (result.state !== 'success') return result;
   const fail = (reason, description) => ({ ...result, state: 'failure', reason, description });
 
@@ -57,7 +58,13 @@ async function inspectCI(github, context, sha, { branch } = {}) {
   if (present && !ciReportsPassed(await artifactJSON(github, context, unit, 'unit-results.json'), await artifactJSON(github, context, e2e, 'e2e-results.json'))) {
     return fail('failed_reports', 'Mandatory CI test reports did not pass.');
   }
-  return result;
+  // Job/report downloads are asynchronous. A rerun or newer run can invalidate the evidence meanwhile.
+  const refreshed = await readLatest(), current = describe(refreshed);
+  if (current.state !== 'success') return current;
+  if (current.runId !== result.runId || current.runAttempt !== result.runAttempt) {
+    return { ...current, state: 'pending', reason: 'changed', description: 'CI changed during verification. Waiting for fresh test evidence.' };
+  }
+  return current;
 }
 
 module.exports = { classifyRun, latestOfficialRun, inspectCI, ciReportsPassed };

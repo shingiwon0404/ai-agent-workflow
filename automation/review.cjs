@@ -223,11 +223,12 @@ async function publish({ github, context, snapshot, verdict, evidence, failure }
     if (current.identity !== snapshot.identity || current.base !== snapshot.base) { await status(github, context, snapshot.sha, 'Review gate', 'failure', 'Review metadata/base/requirements changed.'); return; }
     const review = await reviews(github, context, current.pull);
     const tests = evidence ? evaluateEvidence(evidence, { sha: snapshot.sha, base: snapshot.base, ownerApproved: review.owner }) : { ok: false, reason: 'Trusted harness produced no evidence.' };
-    const ci = await inspectCI(github, context, snapshot.sha, { branch: current.pull.head.ref });
     // The owner approval that allowed tooling changes in prepare must still hold at publication.
     const toolingBlocked = !review.owner && await toolingChanged(github, context, current.pull, snapshot.base);
     const blocked = failure || (review.requested ? 'Current reviewer requested changes.' : toolingBlocked ? 'Dependency or CI definition changes need owner approval at this head.' : !tests.ok ? tests.reason : null);
     if (blocked) { await status(github, context, snapshot.sha, 'Review gate', 'failure', blocked); return; }
+    // Run the CI/evidence recheck after every other asynchronous publication guard.
+    const ci = await inspectCI(github, context, snapshot.sha, { branch: current.pull.head.ref });
     if (ci.state !== 'success') { await status(github, context, snapshot.sha, 'Review gate', ci.state, ci.description); return; }
     verdict = validVerdict(verdict);
     await status(github, context, snapshot.sha, 'Review gate', verdict.approved ? 'success' : 'failure', `${verdict.approved ? 'AI' : 'Rejected'}:${snapshot.identity}`);
