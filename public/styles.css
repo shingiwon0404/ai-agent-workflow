@@ -16,7 +16,7 @@ h1 em { font-style: normal; color: #357b58; }
 .board { background: white; padding: 36px 40px 40px; border: 1px solid #e7ebe3; border-radius: 20px; box-shadow: 0 18px 55px rgba(42, 72, 48, .05); }
 .board-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 25px; }
 h2 { font-size: 21px; margin: 9px 0 0; letter-spacing: -.05em; }
-.count { font-size: 13px; font-weight: 600; color: #799181; margin-left: 5px; }
+.count { font-size: 13px; font-weight: 600; color: #799181; margin-left: 5px; white-space: nowrap; }
 #remaining-count { display: inline-block; white-space: nowrap; }
 .sparkle { color: #a1c7ae; font-size: 30px; }
 .task-form { display: flex; gap: 10px; }

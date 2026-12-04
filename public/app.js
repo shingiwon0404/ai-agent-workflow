@@ -4,6 +4,7 @@ const input = document.querySelector('#task-title');
 const list = document.querySelector('#task-list');
 const count = document.querySelector('#task-count');
 const remainingCount = document.querySelector('#remaining-count');
+const completionRate = document.querySelector('#completion-rate');
 const empty = document.querySelector('#empty-state');
 const message = document.querySelector('#message');
 let tasks;
@@ -51,8 +52,9 @@ function saveTasks() {
   }
 }
 
-function renderRemainingCount() {
+function renderTaskProgress() {
   remainingCount.textContent = `남은 일 ${TaskLogic.countRemainingTasks(tasks)}개`;
+  completionRate.textContent = `완료율 ${TaskLogic.calculateCompletionRate(tasks)}%`;
 }
 
 function render() {
@@ -70,7 +72,7 @@ function render() {
       tasks = TaskLogic.toggleTask(tasks, task.id);
       message.textContent = recoveryNotice;
       saveTasks();
-      renderRemainingCount();
+      renderTaskProgress();
     });
     const title = document.createElement('span');
     title.className = 'task-title';
@@ -91,7 +93,7 @@ function render() {
     list.append(item);
   }
   count.textContent = `${tasks.length}개`;
-  renderRemainingCount();
+  renderTaskProgress();
   empty.hidden = tasks.length > 0;
 }
 
