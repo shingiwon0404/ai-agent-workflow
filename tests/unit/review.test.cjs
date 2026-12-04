@@ -381,6 +381,7 @@ test('publication checks CI after asynchronous tooling lookups can start a rerun
 test.each([
   ['approval during cache validation', { conclusion: 'action_required' }, 'pending'],
   ['rerun during cache validation', { status: 'in_progress', conclusion: null, run_attempt: 2 }, 'pending'],
+  ['approval during cached status lookup', { conclusion: 'action_required', atStatus: true }, 'pending'],
   ['unchanged passing CI', {}, 'success'],
 ])('cached approval rechecks %s before restoring success', async (_, change, expected) => {
   const github = gateGithub(), actions = github.rest.actions, core = { setOutput: jest.fn() };
@@ -389,6 +390,13 @@ test.each([
   github.rest.repos.listCommitStatusesForRef = jest.fn();
   const verdict = { approved: true, summary: 'Requirements, implementation and assertions match with no blocking defect.', findings: [] };
   const prior = { context: 'Review gate', state: 'success', creator: { login: 'github-actions[bot]' }, description: `AI:${identity}`, target_url: 'https://github.com/team/app/actions/runs/7' };
+  if (change.atStatus) {
+    let lookups = 0;
+    github.rest.repos.getCombinedStatusForRef.mockImplementation(async () => {
+      if (++lookups === 4) actions.state.runs[0] = { ...actions.state.runs[0], conclusion: change.conclusion };
+      return { data: { statuses: [] } };
+    });
+  }
   const files = { 10: { 'snapshot.json': { identity, number: 4, sha: 'head', base: BASE }, 'verdict.json': verdict }, 11: { 'evidence.json': { ...evidence(), sha: 'head' } } };
   const listArtifacts = actions.listWorkflowRunArtifacts.getMockImplementation(), download = actions.downloadArtifact.getMockImplementation();
   actions.getWorkflowRun = jest.fn().mockResolvedValue({ data: { id: 7, run_attempt: 1, repository: { full_name: 'team/app' }, path: '.github/workflows/pr-review.yml', event: 'schedule' } });
@@ -397,7 +405,7 @@ test.each([
   ] } } : listArtifacts(params));
   actions.downloadArtifact.mockImplementation(async params => {
     if (!files[params.artifact_id]) return download(params);
-    if (params.artifact_id === 11) actions.state.runs[0] = { ...actions.state.runs[0], ...change };
+    if (params.artifact_id === 11 && !change.atStatus) actions.state.runs[0] = { ...actions.state.runs[0], ...change };
     return { status: 200, data: zipMany(files[params.artifact_id]) };
   });
   github.paginate.mockImplementation(ciPaginate(actions, async method => method === github.rest.repos.listCommitStatusesForRef ? [prior] : method === github.rest.pulls.listReviews ? [] : [{ sha: 'design' }, { sha: 'code' }]));
@@ -420,6 +428,21 @@ test('fresh review rechecks CI after the diff read before enabling harness or AI
   await prepare({ github, context, core, number: 4, sha: 'head', directory: 'unused' });
   expect(core.setOutput).not.toHaveBeenCalled();
   expect(github.rest.repos.createCommitStatus).toHaveBeenLastCalledWith(expect.objectContaining({ context: 'Review gate', state: 'pending', description: expect.stringContaining('approval required') }));
+});
+
+test('successful publication rechecks CI after the final status lookup and does not announce approval if it changed', async () => {
+  const github = gateGithub(), actions = github.rest.actions;
+  github.paginate.mockImplementation(ciPaginate(actions, async method => method === github.rest.pulls.listReviews ? [] : [{ sha: 'design' }, { sha: 'code' }]));
+  const { identity } = await validate({ github, context, number: 4, sha: 'head' });
+  github.rest.repos.getCombinedStatusForRef.mockImplementation(async () => {
+    actions.state.runs[0] = { ...actions.state.runs[0], conclusion: 'action_required' };
+    return { data: { statuses: [] } };
+  });
+  github.rest.issues.createComment = jest.fn();
+  await publish({ github, context, snapshot: { number: 4, sha: 'head', base: BASE, identity },
+    verdict: { approved: true, summary: 'Requirements, implementation and assertions match with no blocking defect.', findings: [] }, evidence: { ...evidence(), sha: 'head' } });
+  expect(github.rest.repos.createCommitStatus).toHaveBeenLastCalledWith(expect.objectContaining({ context: 'Review gate', state: 'pending' }));
+  expect(github.rest.issues.createComment).not.toHaveBeenCalled();
 });
 
 test.each([

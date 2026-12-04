@@ -32,6 +32,8 @@
 
 캐시된 승인도 예외로 두지 않는다. 원본 판정·하니스 artifact를 검증한 뒤 CI를 다시 확인하고 성공할 때만 캐시 판정을 복원한다. 새 리뷰도 tooling/cache/diff 조회가 끝난 뒤 CI를 재확인하고 하니스·AI 실행을 활성화한다. 이 경로에서 CI가 승인 대기나 재실행 중으로 바뀌면 Gate는 pending이다.
 
+성공 Gate의 중복 상태 조회도 CI 확인 전에 수행한다. 이 마지막 상태 조회 중 CI가 바뀌었으면 최종 CI 검사 결과로 Gate를 pending/failure로 바꾸고, 새 승인 댓글을 게시하지 않는다.
+
 ## 병합
 
 Unit tests, E2E tests, Issue linkage, Spec first, Review gate와 네이티브 CODEOWNERS 승인 1개가 필수다. main에는 별도의 업데이트 제한("Restrict updates")이 없다. 소유자가 2026-12-02에 해제했고, 2026-12-03 Settings에서 ruleset에 켜진 규칙이 없음을 확인했다. 승인 경계는 필수 검사 5개와 네이티브 CODEOWNERS 승인 1개이며, 병합은 소유자가 직접 한다. 공유 Actions 봇 상태만으로 소유자 승인을 대신할 수 없다. 병합 이력은 `Evidence report` 워크플로가 만드는 보고서(artifact)로 확인할 수 있다([최종 프로젝트](FINAL_PROJECT.md)).

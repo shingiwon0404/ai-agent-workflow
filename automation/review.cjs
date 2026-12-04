@@ -123,11 +123,17 @@ async function reviews(github, context, pull) {
   return { requested, owner };
 }
 
-async function status(github, context, sha, name, state, description, target) {
+async function status(github, context, sha, name, state, description, target, verifyCI) {
   const current = await currentStatus(github, context, sha, name);
+  // The status lookup itself is asynchronous. For successful gates, CI must be the final read.
+  if (state === 'success' && verifyCI) {
+    const ci = await verifyCI();
+    if (ci.state !== 'success') { state = ci.state; description = ci.description; target = undefined; }
+  }
   description = description.slice(0, 140);
-  if (current?.creator?.login === 'github-actions[bot]' && current.state === state && current.description === description) return;
+  if (current?.creator?.login === 'github-actions[bot]' && current.state === state && current.description === description) return state;
   await github.rest.repos.createCommitStatus({ ...context.repo, sha, context: name, state, description, target_url: target || `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}` });
+  return state;
 }
 
 // Only the trusted review workflows may supply a cached verdict. Their definitions always come from the
@@ -203,7 +209,7 @@ async function prepare({ github, context, core, number, sha, directory }) {
     if (prior) {
       // Cache validation downloads artifacts and may span an approval request or rerun.
       if (!await requireCI()) return;
-      await status(github, context, sha, 'Review gate', prior.verdict.approved ? 'success' : 'failure', `${prior.verdict.approved ? 'AI' : 'Rejected'}:${identity}`, prior.target);
+      await status(github, context, sha, 'Review gate', prior.verdict.approved ? 'success' : 'failure', `${prior.verdict.approved ? 'AI' : 'Rejected'}:${identity}`, prior.target, () => inspectCI(github, context, sha, { branch: pull.head.ref }));
       return;
     }
     // No valid cached verdict (none, changed identity or expired artifacts): run fresh harness tests and review.
@@ -242,7 +248,8 @@ async function publish({ github, context, snapshot, verdict, evidence, failure }
     const ci = await inspectCI(github, context, snapshot.sha, { branch: current.pull.head.ref });
     if (ci.state !== 'success') { await status(github, context, snapshot.sha, 'Review gate', ci.state, ci.description); return; }
     verdict = validVerdict(verdict);
-    await status(github, context, snapshot.sha, 'Review gate', verdict.approved ? 'success' : 'failure', `${verdict.approved ? 'AI' : 'Rejected'}:${snapshot.identity}`);
+    const written = await status(github, context, snapshot.sha, 'Review gate', verdict.approved ? 'success' : 'failure', `${verdict.approved ? 'AI' : 'Rejected'}:${snapshot.identity}`, undefined, () => inspectCI(github, context, snapshot.sha, { branch: current.pull.head.ref }));
+    if (verdict.approved && written !== 'success') return;
     const marker = '<!-- automatic-pr-review -->';
     const run = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
     const body = `${marker}\n## Independent PR review\n\nHead: ${snapshot.sha}\nBase: ${snapshot.base}\n\n${verdict.approved ? 'Approved' : 'Changes required'}: ${verdict.summary}\n\n${JSON.stringify(verdict.findings)}\n\nTrusted harness: Unit ${tests.unit}; E2E ${tests.e2e}; owner-approved baseline gaps ${tests.missing.length}.\n\nNative owner approval is still required.\n${run}`;
