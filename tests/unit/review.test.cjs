@@ -379,6 +379,50 @@ test('publication checks CI after asynchronous tooling lookups can start a rerun
 });
 
 test.each([
+  ['approval during cache validation', { conclusion: 'action_required' }, 'pending'],
+  ['rerun during cache validation', { status: 'in_progress', conclusion: null, run_attempt: 2 }, 'pending'],
+  ['unchanged passing CI', {}, 'success'],
+])('cached approval rechecks %s before restoring success', async (_, change, expected) => {
+  const github = gateGithub(), actions = github.rest.actions, core = { setOutput: jest.fn() };
+  github.paginate.mockImplementation(ciPaginate(actions, async method => method === github.rest.pulls.listReviews ? [] : [{ sha: 'design' }, { sha: 'code' }]));
+  const { identity } = await validate({ github, context, number: 4, sha: 'head' });
+  github.rest.repos.listCommitStatusesForRef = jest.fn();
+  const verdict = { approved: true, summary: 'Requirements, implementation and assertions match with no blocking defect.', findings: [] };
+  const prior = { context: 'Review gate', state: 'success', creator: { login: 'github-actions[bot]' }, description: `AI:${identity}`, target_url: 'https://github.com/team/app/actions/runs/7' };
+  const files = { 10: { 'snapshot.json': { identity, number: 4, sha: 'head', base: BASE }, 'verdict.json': verdict }, 11: { 'evidence.json': { ...evidence(), sha: 'head' } } };
+  const listArtifacts = actions.listWorkflowRunArtifacts.getMockImplementation(), download = actions.downloadArtifact.getMockImplementation();
+  actions.getWorkflowRun = jest.fn().mockResolvedValue({ data: { id: 7, run_attempt: 1, repository: { full_name: 'team/app' }, path: '.github/workflows/pr-review.yml', event: 'schedule' } });
+  actions.listWorkflowRunArtifacts.mockImplementation(async params => params.run_id === 7 ? { data: { artifacts: [
+    { id: 10, name: 'pr-review-4-7-1', expired: false }, { id: 11, name: 'pr-tests-4-7-1', expired: false },
+  ] } } : listArtifacts(params));
+  actions.downloadArtifact.mockImplementation(async params => {
+    if (!files[params.artifact_id]) return download(params);
+    if (params.artifact_id === 11) actions.state.runs[0] = { ...actions.state.runs[0], ...change };
+    return { status: 200, data: zipMany(files[params.artifact_id]) };
+  });
+  github.paginate.mockImplementation(ciPaginate(actions, async method => method === github.rest.repos.listCommitStatusesForRef ? [prior] : method === github.rest.pulls.listReviews ? [] : [{ sha: 'design' }, { sha: 'code' }]));
+  await prepare({ github, context, core, number: 4, sha: 'head', directory: 'unused' });
+  expect(actions.downloadArtifact).toHaveBeenCalledWith(expect.objectContaining({ artifact_id: 11 }));
+  expect(core.setOutput).not.toHaveBeenCalled();
+  expect(github.rest.repos.createCommitStatus).toHaveBeenLastCalledWith(expect.objectContaining({ context: 'Review gate', state: expected }));
+  if (expected === 'pending') expect(github.rest.repos.createCommitStatus.mock.calls.some(([s]) => s.context === 'Review gate' && s.state === 'success')).toBe(false);
+});
+
+test('fresh review rechecks CI after the diff read before enabling harness or AI', async () => {
+  const github = gateGithub(), actions = github.rest.actions, core = { setOutput: jest.fn() };
+  github.paginate.mockImplementation(ciPaginate(actions, async method => method === github.rest.pulls.listReviews ? [] : [{ sha: 'design' }, { sha: 'code' }]));
+  const compare = github.rest.repos.compareCommits.getMockImplementation();
+  github.rest.repos.compareCommits.mockImplementation(async params => {
+    if (params.mediaType?.format !== 'diff') return compare(params);
+    actions.state.runs[0] = { ...actions.state.runs[0], conclusion: 'action_required' };
+    return { data: 'diff --git a/public/app.js b/public/app.js' };
+  });
+  await prepare({ github, context, core, number: 4, sha: 'head', directory: 'unused' });
+  expect(core.setOutput).not.toHaveBeenCalled();
+  expect(github.rest.repos.createCommitStatus).toHaveBeenLastCalledWith(expect.objectContaining({ context: 'Review gate', state: 'pending', description: expect.stringContaining('approval required') }));
+});
+
+test.each([
   ['approval', { status: 'completed', conclusion: 'action_required' }],
   ['rerun', { status: 'in_progress', conclusion: null, run_attempt: 2 }],
 ])('publication stays pending if CI starts waiting for %s after a valid review', async (_, state) => {

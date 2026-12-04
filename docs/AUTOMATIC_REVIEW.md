@@ -30,6 +30,8 @@
 
 독립 리뷰에서 지적한 게시 시점의 경쟁 조건도 보완했다. CI 보고서 다운로드·검증 후 최신 실행과 시도 번호·상태를 다시 읽으며, 검증 중 바뀌었으면 pending으로 새 증거 검증을 기다린다. 판정 게시는 다른 비동기 검증 조건을 확인한 뒤 마지막으로 이 공통 CI 검사를 수행한다. 깨우기도 최종 확인에서 겹친 dispatch 전체를 다시 조회하므로 최신 공식 CI가 같더라도 이전 dispatch의 재실행을 놓치지 않는다. 마지막 GitHub 조회와 상태 게시/dispatch는 원자적으로 묶을 수 없어 API 사이의 극히 짧은 경쟁 가능성은 남으며, 새 CI 이벤트·정기 점검과 게시 시점 검증이 상태를 다시 확인한다.
 
+캐시된 승인도 예외로 두지 않는다. 원본 판정·하니스 artifact를 검증한 뒤 CI를 다시 확인하고 성공할 때만 캐시 판정을 복원한다. 새 리뷰도 tooling/cache/diff 조회가 끝난 뒤 CI를 재확인하고 하니스·AI 실행을 활성화한다. 이 경로에서 CI가 승인 대기나 재실행 중으로 바뀌면 Gate는 pending이다.
+
 ## 병합
 
 Unit tests, E2E tests, Issue linkage, Spec first, Review gate와 네이티브 CODEOWNERS 승인 1개가 필수다. main에는 별도의 업데이트 제한("Restrict updates")이 없다. 소유자가 2026-12-02에 해제했고, 2026-12-03 Settings에서 ruleset에 켜진 규칙이 없음을 확인했다. 승인 경계는 필수 검사 5개와 네이티브 CODEOWNERS 승인 1개이며, 병합은 소유자가 직접 한다. 공유 Actions 봇 상태만으로 소유자 승인을 대신할 수 없다. 병합 이력은 `Evidence report` 워크플로가 만드는 보고서(artifact)로 확인할 수 있다([최종 프로젝트](FINAL_PROJECT.md)).

@@ -192,15 +192,26 @@ async function prepare({ github, context, core, number, sha, directory }) {
     const review = await reviews(github, context, pull);
     if (review.requested) { await status(github, context, sha, 'Review gate', 'failure', 'Current reviewer requested changes.'); return; }
     if (pull.draft) { await status(github, context, sha, 'Review gate', 'pending', 'Waiting for a ready PR.'); return; }
-    const ci = await inspectCI(github, context, sha, { branch: pull.head.ref });
-    if (ci.state !== 'success') { await status(github, context, sha, 'Review gate', ci.state, ci.description); return; }
+    const requireCI = async () => {
+      const ci = await inspectCI(github, context, sha, { branch: pull.head.ref });
+      if (ci.state !== 'success') await status(github, context, sha, 'Review gate', ci.state, ci.description);
+      return ci.state === 'success';
+    };
+    if (!await requireCI()) return;
     if (!review.owner && await toolingChanged(github, context, pull)) { await status(github, context, sha, 'Review gate', 'pending', 'Dependency or CI definition changes need owner approval at this head.'); return; }
     const prior = context.payload.inputs?.force === 'true' ? null : await cached(github, context, pull, identity, { base, ownerApproved: review.owner });
-    if (prior) { await status(github, context, sha, 'Review gate', prior.verdict.approved ? 'success' : 'failure', `${prior.verdict.approved ? 'AI' : 'Rejected'}:${identity}`, prior.target); return; }
+    if (prior) {
+      // Cache validation downloads artifacts and may span an approval request or rerun.
+      if (!await requireCI()) return;
+      await status(github, context, sha, 'Review gate', prior.verdict.approved ? 'success' : 'failure', `${prior.verdict.approved ? 'AI' : 'Rejected'}:${identity}`, prior.target);
+      return;
+    }
     // No valid cached verdict (none, changed identity or expired artifacts): run fresh harness tests and review.
     await status(github, context, sha, 'Review gate', 'pending', `Reviewing:${identity}`);
     const diff = (await github.rest.repos.compareCommits({ ...context.repo, base, head: sha, mediaType: { format: 'diff' } })).data;
     if (typeof diff !== 'string' || Buffer.byteLength(diff) > 400000) throw new Error('Split an oversized review diff.');
+    // A fresh review also rechecks after cache/tooling/diff reads, before enabling any harness/AI work.
+    if (!await requireCI()) return;
     const snapshot = { number: pull.number, sha, base, body: pull.body, identity, specs };
     fs.mkdirSync(directory, { recursive: true });
     fs.writeFileSync(path.join(directory, 'snapshot.json'), JSON.stringify(snapshot));
