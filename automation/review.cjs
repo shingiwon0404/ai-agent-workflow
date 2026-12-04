@@ -125,10 +125,11 @@ async function reviews(github, context, pull) {
 
 async function status(github, context, sha, name, state, description, target, verifyCI) {
   const current = await currentStatus(github, context, sha, name);
-  // The status lookup itself is asynchronous. For successful gates, CI must be the final read.
-  if (state === 'success' && verifyCI) {
+  // The status lookup is asynchronous. Approved and CI-derived gates verify CI as the final read.
+  if (verifyCI) {
     const ci = await verifyCI();
     if (ci.state !== 'success') { state = ci.state; description = ci.description; target = undefined; }
+    else if (state !== 'success') { state = 'pending'; description = 'CI passed. Waiting for review re-evaluation.'; target = undefined; }
   }
   description = description.slice(0, 140);
   if (current?.creator?.login === 'github-actions[bot]' && current.state === state && current.description === description) return state;
@@ -200,7 +201,8 @@ async function prepare({ github, context, core, number, sha, directory }) {
     if (pull.draft) { await status(github, context, sha, 'Review gate', 'pending', 'Waiting for a ready PR.'); return; }
     const requireCI = async () => {
       const ci = await inspectCI(github, context, sha, { branch: pull.head.ref });
-      if (ci.state !== 'success') await status(github, context, sha, 'Review gate', ci.state, ci.description);
+      if (ci.state !== 'success') await status(github, context, sha, 'Review gate', ci.state, ci.description, undefined,
+        ci.state === 'failure' ? () => inspectCI(github, context, sha, { branch: pull.head.ref }) : undefined);
       return ci.state === 'success';
     };
     if (!await requireCI()) return;
@@ -209,7 +211,8 @@ async function prepare({ github, context, core, number, sha, directory }) {
     if (prior) {
       // Cache validation downloads artifacts and may span an approval request or rerun.
       if (!await requireCI()) return;
-      await status(github, context, sha, 'Review gate', prior.verdict.approved ? 'success' : 'failure', `${prior.verdict.approved ? 'AI' : 'Rejected'}:${identity}`, prior.target, () => inspectCI(github, context, sha, { branch: pull.head.ref }));
+      await status(github, context, sha, 'Review gate', prior.verdict.approved ? 'success' : 'failure', `${prior.verdict.approved ? 'AI' : 'Rejected'}:${identity}`, prior.target,
+        prior.verdict.approved ? () => inspectCI(github, context, sha, { branch: pull.head.ref }) : undefined);
       return;
     }
     // No valid cached verdict (none, changed identity or expired artifacts): run fresh harness tests and review.
@@ -246,9 +249,11 @@ async function publish({ github, context, snapshot, verdict, evidence, failure }
     if (blocked) { await status(github, context, snapshot.sha, 'Review gate', 'failure', blocked); return; }
     // Run the CI/evidence recheck after every other asynchronous publication guard.
     const ci = await inspectCI(github, context, snapshot.sha, { branch: current.pull.head.ref });
-    if (ci.state !== 'success') { await status(github, context, snapshot.sha, 'Review gate', ci.state, ci.description); return; }
+    if (ci.state !== 'success') { await status(github, context, snapshot.sha, 'Review gate', ci.state, ci.description, undefined,
+      ci.state === 'failure' ? () => inspectCI(github, context, snapshot.sha, { branch: current.pull.head.ref }) : undefined); return; }
     verdict = validVerdict(verdict);
-    const written = await status(github, context, snapshot.sha, 'Review gate', verdict.approved ? 'success' : 'failure', `${verdict.approved ? 'AI' : 'Rejected'}:${snapshot.identity}`, undefined, () => inspectCI(github, context, snapshot.sha, { branch: current.pull.head.ref }));
+    const written = await status(github, context, snapshot.sha, 'Review gate', verdict.approved ? 'success' : 'failure', `${verdict.approved ? 'AI' : 'Rejected'}:${snapshot.identity}`, undefined,
+      verdict.approved ? () => inspectCI(github, context, snapshot.sha, { branch: current.pull.head.ref }) : undefined);
     if (verdict.approved && written !== 'success') return;
     const marker = '<!-- automatic-pr-review -->';
     const run = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;

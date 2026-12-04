@@ -1,6 +1,6 @@
 // Runs default-branch code only. GitHub starts no workflow_run for CI runs whose actor is
 // github-actions[bot], so the bot that dispatched CI dispatches the review after that CI completes.
-const { classifyRun, inspectCI } = require('./ci-policy.cjs');
+const { classifyRun, inspectCI, currentCI, sameRun } = require('./ci-policy.cjs');
 const defaultSleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 async function wake({ github, context, core, branch, sha, number, since, sleep = defaultSleep, intervalMs = 30000, timeoutMs = 40 * 60000 }) {
@@ -51,7 +51,14 @@ async function wake({ github, context, core, branch, sha, number, since, sleep =
       if (Date.now() >= deadline) return notice('CI confirmation exceeded the time limit; the scheduled review will pick it up.');
       const current = await findPull(), head = await headSha();
       if (!current || head !== sha || Date.now() >= deadline) return notice('the PR closed or the branch changed while waiting for CI.');
-      if (finalCI.state !== 'pending' && settled(finalRuns) && JSON.stringify([runIdentity(finalRuns), identity(finalCI)]) === seen) {
+      // After ALL guard reads, recheck official CI without another expensive evidence read.
+      const dispatchCI = await currentCI(github, context, sha, { branch, workflowId: finalCI.workflowId, includeRuns: true });
+      // The last official-CI response also contains overlapping dispatches: do not compare two stale snapshots.
+      const dispatchRuns = dispatchCI.runs.filter(r => r.workflow_id === dispatchCI.workflowId && r.path?.split('@')[0] === '.github/workflows/ci.yml'
+        && r.event === 'workflow_dispatch' && r.head_sha === sha && r.head_branch === branch && new Date(r.created_at).getTime() >= started);
+      if (Date.now() >= deadline) return notice('CI confirmation exceeded the time limit; the scheduled review will pick it up.');
+      if (dispatchCI.state !== 'pending' && sameRun(dispatchCI, finalCI) && finalCI.state !== 'pending' && settled(dispatchRuns)
+        && JSON.stringify([runIdentity(finalRuns), identity(finalCI)]) === seen && JSON.stringify(runIdentity(dispatchRuns)) === JSON.stringify(runIdentity(finalRuns))) {
         await github.rest.actions.createWorkflowDispatch({ ...context.repo, workflow_id: 'pr-review.yml', ref: main, inputs: { pull_number: String(current.number), expected_sha: sha } });
         core.notice(`Dispatched the automatic review for PR #${current.number} at ${sha.slice(0, 7)}.`);
         return;
