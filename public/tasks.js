@@ -49,5 +49,10 @@
     return tasks.reduce((count, task) => count + (task.completed === true ? 0 : 1), 0);
   }
 
-  return { parseTasks, readTasks, addTask, toggleTask, removeTask, countRemainingTasks };
+  function calculateCompletionRate(tasks) {
+    if (tasks.length === 0) return 0;
+    return Math.round(((tasks.length - countRemainingTasks(tasks)) / tasks.length) * 100);
+  }
+
+  return { parseTasks, readTasks, addTask, toggleTask, removeTask, countRemainingTasks, calculateCompletionRate };
 });

@@ -226,3 +226,33 @@ test('updates total and remaining counts across edits and reload', async ({ page
   await page.getByRole('button', { name: '두 번째 할 일 삭제' }).click();
   await expectCounts(0, 0);
 });
+
+test('updates the header completion rate across task changes and reload', async ({ page }) => {
+  await page.goto('./');
+  const rate = page.getByRole('heading', { name: /^나의 할 일/ }).locator('#completion-rate');
+  const add = async (title) => {
+    await page.getByLabel('새 할 일').fill(title);
+    await page.getByRole('button', { name: /추가/ }).click();
+  };
+
+  await expect(rate).toHaveText('완료율 0%');
+  await add('첫 번째 할 일');
+  await add('두 번째 할 일');
+
+  const first = page.getByRole('checkbox', { name: '첫 번째 할 일' });
+  await first.check();
+  await expect(rate).toHaveText('완료율 50%');
+  await page.getByRole('checkbox', { name: '두 번째 할 일' }).check();
+  await expect(rate).toHaveText('완료율 100%');
+  await page.reload();
+  await expect(rate).toHaveText('완료율 100%');
+
+  await first.uncheck();
+  await expect(rate).toHaveText('완료율 50%');
+  await add('세 번째 할 일');
+  await expect(rate).toHaveText('완료율 33%');
+  await page.getByRole('button', { name: '세 번째 할 일 삭제' }).click();
+  await expect(rate).toHaveText('완료율 50%');
+  await page.getByRole('button', { name: '두 번째 할 일 삭제' }).click();
+  await expect(rate).toHaveText('완료율 0%');
+});

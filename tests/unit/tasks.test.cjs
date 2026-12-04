@@ -1,4 +1,4 @@
-const { addTask, removeTask, readTasks, parseTasks, toggleTask, countRemainingTasks } = require('../../public/tasks.js');
+const { addTask, removeTask, readTasks, parseTasks, toggleTask, countRemainingTasks, calculateCompletionRate } = require('../../public/tasks.js');
 
 test('adds a trimmed task without mutating the old list', () => {
   const original = [];
@@ -68,5 +68,23 @@ test('excludes only boolean true without changing the input list', () => {
   const original = tasks.map(task => ({ ...task }));
 
   expect(countRemainingTasks(tasks)).toBe(3);
+  expect(tasks).toEqual(original);
+});
+
+test.each([
+  [[], 0],
+  [[true, false], 50],
+  [[true, true], 100],
+  [[true, false, false], 33],
+  [[true, true, false], 67],
+])('calculates completion for %j as %i%% without mutating tasks', (completedStates, expectedRate) => {
+  const original = completedStates.map((completed, index) => ({
+    id: String(index),
+    title: `Task ${index}`,
+    completed,
+  }));
+  const tasks = Object.freeze(original.map(task => Object.freeze({ ...task })));
+
+  expect(calculateCompletionRate(tasks)).toBe(expectedRate);
   expect(tasks).toEqual(original);
 });
