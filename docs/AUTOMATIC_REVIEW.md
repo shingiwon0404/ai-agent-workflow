@@ -14,9 +14,29 @@
 - 변경 없는 상태 검사는 재기록하지 않는다. 승인·거부 캐시는 원본 입력/판정 artifact를 다운로드해 현재 identity와 검증하며, 없거나 14일 보존 기간이 지나 만료되면 하니스 테스트와 리뷰를 새로 실행한다. 거부 판정은 소유자 승인으로 덮지 않는다. 명시적 force 재시도는 유효한 동일 판정을 다시 검토할 때 사용한다.
 - E2E 하니스에서 테스트를 수집하고 보고서를 쓰는 Playwright 프로세스는 러너 사용자로 실행하며 main의 설정·E2E 테스트·Playwright만 불러온다. 후보 앱은 별도 `harness` 사용자 서버 프로세스로 띄워 HTTP와 브라우저로만 검사하므로 보고 프로세스에 쓰거나 신호를 보낼 수 없다. 후보가 새로 추가한 E2E 케이스는 공식 CI와 독립 리뷰로 확인한다. Unit 테스트는 본질적으로 후보 모듈을 같은 프로세스에서 불러오므로, 결과를 스스로 위조하는 코드에 대한 방어는 고정 diff의 독립 리뷰가 맡는다.
 - 공식 CI는 기본 브랜치 정의의 `ci.yml` 워크플로 중 현재 HEAD의 최신 실행이어야 하고, 같은 실행 안에서 `Unit tests`·`E2E tests` 잡이 모두 성공해야 한다. 그 실행의 보고서가 남아 있으면 내용까지 확인한다. `ci.yml` 변경은 현재 HEAD를 검토한 소유자 승인이 필요하다.
-- 공식 CI의 최신 실행도 현재 HEAD에서 완료·성공해야 한다. 진행 중이면 Review gate는 pending, 실패면 failure이며 하니스·AI 리뷰를 시작하지 않는다. 판정 게시 직전에도 다시 확인한다. CI 완료(workflow_run)는 성공 여부와 무관하게 재평가를 일으키고, 이 확인이 결과를 반영한다. 다만 GitHub는 실행 주체가 `github-actions[bot]`인 CI(Issue agent가 `workflow_dispatch`로 시작한 CI)에는 `workflow_run`을 만들지 않는다(실행 기록: 소유자가 시작한 CI에만 review run이 이어짐). 그래서 Issue agent의 `wake_review`·`release_wake` 작업이 해당 브랜치·SHA의 dispatch CI가(CI를 dispatch한 시각 이후 생성된 것 전부) 끝나고 같은 완료 집합이 두 번 연속 확인될 때까지 기다린 뒤 main의 `pr-review.yml`을 `pull_number`/`expected_sha`로 dispatch한다(`automation/wake-review.cjs`, 기본 브랜치 코드·`actions: write`만 사용). 브랜치가 움직였거나 열린 같은 저장소 PR이 없거나 40분 안에 CI가 끝나지 않으면 아무것도 하지 않고 30분 주기 점검이 받는다. 리뷰 자체의 검증 경계는 그대로다. dispatch API는 run id를 돌려주지 않아 브랜치·SHA·생성 시각으로 대응시키므로, 극단적 경합에서 리뷰가 조금 일찍 dispatch될 수 있다(이때 Review gate는 CI 대기로 pending이고 30분 점검이 받는다). 병합 후 실제 봇 PR에서의 자동 깨우기 관찰은 아직 기록되지 않았다. 하니스 증거와 공식 CI는 서로를 대신하지 않는다.
+- 공식 CI의 최신 실행도 현재 HEAD에서 완료·성공해야 한다. 승인 대기(`action_required`)와 진행 중은 Review gate pending, 실제 실패·취소·시간 초과는 failure다. 하니스·AI 리뷰와 판정 게시 전에 동일한 공통 정책으로 재확인한다. GitHub 이벤트가 봇 실행의 후속 리뷰를 시작하지 않는 경우를 보완하기 위해 `wake_review`·`release_wake`가 기존 dispatch 대응을 유지하면서 최신 공식 PR/dispatch CI까지 기다린 후 main의 리뷰를 dispatch한다. ID·시도 번호·상태를 연속 확인하고 게시 직전에도 재검증한다. 40분 시간 제한 이후에는 30분 정기 점검이 복구한다. 자세한 승인·재실행 동작과 main 반영 후 관찰 범위는 아래 #41 절을 따른다.
 - 캐시 판정은 상태의 run이 기본 브랜치 정의로 실행된 리뷰 워크플로(`pr-review.yml`, `issue-agent.yml`; push·dispatch는 main에서만, `pull_request` 이벤트 제외)일 때만 쓴다. 그 run의 판정 artifact와 함께 같은 run의 하니스 증거를 내려받아 현재 head/base로 다시 검증한다.
 - PR CI의 `Review harness smoke` 잡은 하니스 자체 회귀 확인용이다.
+
+## CI 실행 승인과 재실행 (#41)
+
+`automation/ci-policy.cjs`의 공통 정책으로 리뷰 준비·판정 게시·자동 깨우기가 동일한 브랜치와 HEAD의 최신 공식 `ci.yml`을 확인한다. GitHub가 봇 PR의 CI를 `completed / action_required`로 표시하더라도 Review gate는 `pending`이며 `CI execution approval required. Approve the latest CI run.`으로 안내한다. 이때 하니스와 AI 리뷰는 시작하지 않는다. queued/in-progress도 pending이며, 실패·취소·시간 초과 등 성공하지 못한 최종 결과는 failure다.
+
+승인이 필요하면 최신 CI 실행에서 GitHub가 제공하는 승인 안내를 따른다. 실행이 이미 종료되었다면 승인 후 재실행한다. 재실행은 같은 run ID에 `run_attempt`가 증가하므로 깨우기는 실행 ID뿐 아니라 시도 번호·상태·결론까지 두 번 연속 확인한다. 기존 봇 dispatch의 시간·브랜치·SHA 대응과 겹친 dispatch 대기를 유지하며, 더 최신 PR CI가 승인 대기라면 이전 dispatch 성공만으로 리뷰를 시작하지 않는다. 리뷰를 시작하기 직전에도 최신 CI를 다시 확인한다.
+
+최신 CI가 끝나면 깨우기가 main의 리뷰를 자동 dispatch한다. 실제 실패도 리뷰를 깨워 failure를 기록한다. 40분 대기 한도를 넘으면 기존 CI 완료 이벤트와 30분 정기 점검이 현재 상태를 다시 평가하므로 장시간 승인 대기 후에도 복구할 수 있다. 판정 게시 중 새 CI가 승인 대기·진행 중으로 바뀌면 다른 검증이 통과한 경우 Gate를 pending으로 남기며 성공 판정을 게시하지 않는다. 하니스 실패·변경 요청·메타데이터 오류 등은 계속 failure다.
+
+로컬 회귀 테스트는 승인 대기·같은 ID 재실행·최신 CI 선택·게시 직전 재확인을 검증한다. #41 변경을 main에 반영한 이후 실제 GitHub 승인·재실행의 자동 복구 관찰은 별도로 기록해야 한다.
+
+독립 리뷰에서 지적한 게시 시점의 경쟁 조건도 보완했다. CI 보고서 다운로드·검증 후 최신 실행과 시도 번호·상태를 다시 읽으며, 검증 중 바뀌었으면 pending으로 새 증거 검증을 기다린다. 판정 게시는 다른 비동기 검증 조건을 확인한 뒤 마지막으로 이 공통 CI 검사를 수행한다. 깨우기도 최종 확인에서 겹친 dispatch 전체를 다시 조회하므로 최신 공식 CI가 같더라도 이전 dispatch의 재실행을 놓치지 않는다. 마지막 GitHub 조회와 상태 게시/dispatch는 원자적으로 묶을 수 없어 API 사이의 극히 짧은 경쟁 가능성은 남으며, 새 CI 이벤트·정기 점검과 게시 시점 검증이 상태를 다시 확인한다.
+
+캐시된 승인도 예외로 두지 않는다. 원본 판정·하니스 artifact를 검증한 뒤 CI를 다시 확인하고 성공할 때만 캐시 판정을 복원한다. 새 리뷰도 tooling/cache/diff 조회가 끝난 뒤 CI를 재확인하고 하니스·AI 실행을 활성화한다. 이 경로에서 CI가 승인 대기나 재실행 중으로 바뀌면 Gate는 pending이다.
+
+성공 Gate의 중복 상태 조회도 CI 확인 전에 수행한다. 이 마지막 상태 조회 중 CI가 바뀌었으면 최종 CI 검사 결과로 Gate를 pending/failure로 바꾸고, 새 승인 댓글을 게시하지 않는다.
+
+깨우기의 마지막 조회는 PR·브랜치·겹친 dispatch 검사를 마친 뒤 실행하며 보고서를 다시 다운로드하지 않는다. 같은 공식 CI 응답에서 최신 실행과 dispatch 전체를 함께 확인하므로 서로 다른 조회 시점의 상태를 섞지 않는다. 증거 검증의 실패·누락·다운로드 오류도 최신 실행을 재확인한 뒤 판정하여 이전 시도의 오류가 새 pending 시도의 실패로 기록되지 않게 한다. 현재 시도가 그대로이고 증거가 잘못된 경우에는 계속 실패로 차단한다.
+
+CI에서 나온 실패 상태도 마지막 상태 조회 뒤 재확인한다. 그 사이 새 시도가 대기 중이면 pending, 이미 통과했으면 리뷰 재평가를 기다리는 pending으로 안내한다. AI 거부 판정·변경 요청 등 CI와 별개인 실제 실패를 이 처리로 덮어 통과시키지 않는다.
 
 ## 병합
 

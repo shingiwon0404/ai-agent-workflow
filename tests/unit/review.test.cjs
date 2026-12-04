@@ -2,6 +2,7 @@ const zlib = require('node:zlib');
 const { issueNumbers, assertSpec, validVerdict, status, validate, cached, discover, prepare, publish, ciState, trustedReviewRun } = require('../../automation/review.cjs');
 const { evaluate, unitTests, e2eTests, strictJSON } = require('../../automation/harness-evidence.cjs');
 const { readZipJson } = require('../../automation/artifact-json.cjs');
+const { inspectCI } = require('../../automation/ci-policy.cjs');
 const { fingerprint } = require('../../automation/issue-state.cjs');
 const context = { repo: { owner: 'team', repo: 'app' }, payload: { repository: { default_branch: 'main' } }, serverUrl: 'https://github.com', runId: 7 };
 const pull = { number: 4, state: 'open', body: 'Closes #3', base: { ref: 'main', sha: 'base' }, head: { sha: 'head', repo: { full_name: 'team/app' } } };
@@ -292,6 +293,215 @@ test('review waits for, and fails on, mandatory CI before running the harness or
   actions.state.runs = [{ ...actions.state.runs[0], status: 'completed', conclusion: 'failure' }];
   await prepare({ github, context, core, number: 4, sha: 'head', directory: 'unused' });
   expect(github.rest.repos.createCommitStatus).toHaveBeenLastCalledWith(expect.objectContaining({ context: 'Review gate', state: 'failure', description: 'Mandatory Unit/E2E CI failed.' }));
+});
+
+test('approval-blocked latest PR CI stays pending over an older successful dispatch and passes after its rerun', async () => {
+  const actions = ciActions();
+  const dispatch = { ...actions.state.runs[0], event: 'workflow_dispatch' };
+  const approval = { ...dispatch, id: 21, event: 'pull_request', conclusion: 'action_required', run_attempt: 1 };
+  actions.state.runs = [dispatch, approval];
+  const github = { rest: { actions }, paginate: jest.fn(ciPaginate(actions)) };
+  await expect(inspectCI(github, context, 'head')).resolves.toMatchObject({ state: 'pending', reason: 'approval_required', runId: 21, runAttempt: 1 });
+  expect(github.paginate.mock.calls.some(([method]) => method === actions.listJobsForWorkflowRun)).toBe(false);
+  expect(actions.listWorkflowRunArtifacts).not.toHaveBeenCalled();
+  actions.state.runs[1] = { ...approval, status: 'in_progress', conclusion: null, run_attempt: 2 };
+  await expect(inspectCI(github, context, 'head')).resolves.toMatchObject({ state: 'pending', runId: 21, runAttempt: 2 });
+  actions.state.runs[1] = { ...approval, conclusion: 'success', run_attempt: 2 };
+  await expect(inspectCI(github, context, 'head')).resolves.toMatchObject({ state: 'success', runId: 21, runAttempt: 2 });
+});
+
+test.each(['failure', 'cancelled', 'timed_out', 'skipped', 'neutral'])('unsuccessful terminal CI %s cannot pass the shared policy', async conclusion => {
+  const actions = ciActions();
+  actions.state.runs[0].conclusion = conclusion;
+  const github = { rest: { actions }, paginate: jest.fn(ciPaginate(actions)) };
+  await expect(inspectCI(github, context, 'head')).resolves.toMatchObject({ state: 'failure', reason: conclusion });
+  expect(actions.listWorkflowRunArtifacts).not.toHaveBeenCalled();
+});
+
+test('official CI selection binds workflow path, head and optional branch', async () => {
+  const actions = ciActions();
+  const ours = { ...actions.state.runs[0], head_branch: 'feature', path: '.github/workflows/ci.yml@refs/heads/feature' };
+  actions.state.runs = [ours,
+    { ...ours, id: 21, head_branch: 'other', conclusion: 'failure' },
+    { ...ours, id: 22, head_sha: 'other', conclusion: 'failure' },
+    { ...ours, id: 23, workflow_id: 99, conclusion: 'failure' },
+    { ...ours, id: 24, path: '.github/workflows/ci.yml-fake', conclusion: 'failure' },
+    { ...ours, id: 25, event: 'workflow_call', conclusion: 'failure' }];
+  const github = { rest: { actions }, paginate: jest.fn(ciPaginate(actions)) };
+  await expect(inspectCI(github, context, 'head', { branch: 'feature' })).resolves.toMatchObject({ state: 'success', runId: 20 });
+  expect(github.paginate).toHaveBeenCalledWith(actions.listWorkflowRuns, expect.objectContaining({ head_sha: 'head', branch: 'feature' }));
+});
+
+test('prepare reports approval waiting without starting harness or AI work', async () => {
+  const github = gateGithub(), core = { setOutput: jest.fn() }, actions = github.rest.actions;
+  actions.state.runs[0].conclusion = 'action_required';
+  github.paginate.mockImplementation(ciPaginate(actions, async method => method === github.rest.pulls.listReviews ? [] : [{ sha: 'design' }, { sha: 'code' }]));
+  await prepare({ github, context, core, number: 4, sha: 'head', directory: 'unused' });
+  expect(core.setOutput).not.toHaveBeenCalled();
+  expect(actions.listWorkflowRunArtifacts).not.toHaveBeenCalled();
+  expect(github.rest.repos.createCommitStatus).toHaveBeenLastCalledWith(expect.objectContaining({ context: 'Review gate', state: 'pending', description: expect.stringContaining('approval required') }));
+});
+
+test.each([
+  ['approval', { conclusion: 'action_required' }, 'approval_required'],
+  ['same-ID rerun', { status: 'in_progress', conclusion: null, run_attempt: 2 }, 'in_progress'],
+  ['a completed new attempt', { conclusion: 'success', run_attempt: 2 }, 'changed'],
+])('CI is refreshed after report reads discover %s', async (_, change, reason) => {
+  const actions = ciActions();
+  const initial = { ...actions.state.runs[0] };
+  const download = actions.downloadArtifact.getMockImplementation();
+  actions.downloadArtifact.mockImplementation(async params => {
+    const result = await download(params);
+    if (params.artifact_id === 32) actions.state.runs = [{ ...initial, ...change }];
+    return result;
+  });
+  const github = { rest: { actions }, paginate: jest.fn(ciPaginate(actions)) };
+  await expect(inspectCI(github, context, 'head')).resolves.toMatchObject({ state: 'pending', reason });
+  expect(actions.downloadArtifact).toHaveBeenCalledTimes(2);
+});
+
+test('publication checks CI after asynchronous tooling lookups can start a rerun', async () => {
+  const github = gateGithub(), actions = github.rest.actions;
+  github.paginate.mockImplementation(ciPaginate(actions, async method => method === github.rest.pulls.listReviews ? [] : [{ sha: 'design' }, { sha: 'code' }]));
+  const { identity } = await validate({ github, context, number: 4, sha: 'head' });
+  const read = github.rest.repos.getContent.getMockImplementation();
+  github.rest.repos.getContent.mockImplementation(async params => {
+    if (params.path === 'package.json') {
+      actions.state.runs[0] = { ...actions.state.runs[0], status: 'in_progress', conclusion: null, run_attempt: 2 };
+      return { data: { sha: 'unchanged' } };
+    }
+    return read(params);
+  });
+  await publish({ github, context, snapshot: { number: 4, sha: 'head', base: BASE, identity },
+    verdict: { approved: true, summary: 'Requirements, implementation and assertions match with no blocking defect.', findings: [] }, evidence: { ...evidence(), sha: 'head' } });
+  expect(github.rest.repos.createCommitStatus).toHaveBeenLastCalledWith(expect.objectContaining({ context: 'Review gate', state: 'pending' }));
+  expect(github.rest.repos.createCommitStatus.mock.calls.some(([s]) => s.context === 'Review gate' && s.state === 'success')).toBe(false);
+});
+
+test.each([
+  ['approval during cache validation', { conclusion: 'action_required' }, 'pending'],
+  ['rerun during cache validation', { status: 'in_progress', conclusion: null, run_attempt: 2 }, 'pending'],
+  ['approval during cached status lookup', { conclusion: 'action_required', atStatus: true }, 'pending'],
+  ['unchanged passing CI', {}, 'success'],
+  ['unchanged rejected verdict with passing CI', { rejected: true }, 'failure'],
+])('cached approval rechecks %s before restoring success', async (_, change, expected) => {
+  const github = gateGithub(), actions = github.rest.actions, core = { setOutput: jest.fn() };
+  github.paginate.mockImplementation(ciPaginate(actions, async method => method === github.rest.pulls.listReviews ? [] : [{ sha: 'design' }, { sha: 'code' }]));
+  const { identity } = await validate({ github, context, number: 4, sha: 'head' });
+  github.rest.repos.listCommitStatusesForRef = jest.fn();
+  const verdict = { approved: !change.rejected, summary: 'Requirements, implementation and assertions match with no blocking defect.', findings: [] };
+  const prior = { context: 'Review gate', state: change.rejected ? 'failure' : 'success', creator: { login: 'github-actions[bot]' }, description: `${change.rejected ? 'Rejected' : 'AI'}:${identity}`, target_url: 'https://github.com/team/app/actions/runs/7' };
+  if (change.atStatus) {
+    let lookups = 0;
+    github.rest.repos.getCombinedStatusForRef.mockImplementation(async () => {
+      if (++lookups === 4) actions.state.runs[0] = { ...actions.state.runs[0], conclusion: change.conclusion };
+      return { data: { statuses: [] } };
+    });
+  }
+  const files = { 10: { 'snapshot.json': { identity, number: 4, sha: 'head', base: BASE }, 'verdict.json': verdict }, 11: { 'evidence.json': { ...evidence(), sha: 'head' } } };
+  const listArtifacts = actions.listWorkflowRunArtifacts.getMockImplementation(), download = actions.downloadArtifact.getMockImplementation();
+  actions.getWorkflowRun = jest.fn().mockResolvedValue({ data: { id: 7, run_attempt: 1, repository: { full_name: 'team/app' }, path: '.github/workflows/pr-review.yml', event: 'schedule' } });
+  actions.listWorkflowRunArtifacts.mockImplementation(async params => params.run_id === 7 ? { data: { artifacts: [
+    { id: 10, name: 'pr-review-4-7-1', expired: false }, { id: 11, name: 'pr-tests-4-7-1', expired: false },
+  ] } } : listArtifacts(params));
+  actions.downloadArtifact.mockImplementation(async params => {
+    if (!files[params.artifact_id]) return download(params);
+    if (params.artifact_id === 11 && !change.atStatus) actions.state.runs[0] = { ...actions.state.runs[0], ...change };
+    return { status: 200, data: zipMany(files[params.artifact_id]) };
+  });
+  github.paginate.mockImplementation(ciPaginate(actions, async method => method === github.rest.repos.listCommitStatusesForRef ? [prior] : method === github.rest.pulls.listReviews ? [] : [{ sha: 'design' }, { sha: 'code' }]));
+  await prepare({ github, context, core, number: 4, sha: 'head', directory: 'unused' });
+  expect(actions.downloadArtifact).toHaveBeenCalledWith(expect.objectContaining({ artifact_id: 11 }));
+  expect(core.setOutput).not.toHaveBeenCalled();
+  expect(github.rest.repos.createCommitStatus).toHaveBeenLastCalledWith(expect.objectContaining({ context: 'Review gate', state: expected }));
+  if (expected === 'pending') expect(github.rest.repos.createCommitStatus.mock.calls.some(([s]) => s.context === 'Review gate' && s.state === 'success')).toBe(false);
+});
+
+test('fresh review rechecks CI after the diff read before enabling harness or AI', async () => {
+  const github = gateGithub(), actions = github.rest.actions, core = { setOutput: jest.fn() };
+  github.paginate.mockImplementation(ciPaginate(actions, async method => method === github.rest.pulls.listReviews ? [] : [{ sha: 'design' }, { sha: 'code' }]));
+  const compare = github.rest.repos.compareCommits.getMockImplementation();
+  github.rest.repos.compareCommits.mockImplementation(async params => {
+    if (params.mediaType?.format !== 'diff') return compare(params);
+    actions.state.runs[0] = { ...actions.state.runs[0], conclusion: 'action_required' };
+    return { data: 'diff --git a/public/app.js b/public/app.js' };
+  });
+  await prepare({ github, context, core, number: 4, sha: 'head', directory: 'unused' });
+  expect(core.setOutput).not.toHaveBeenCalled();
+  expect(github.rest.repos.createCommitStatus).toHaveBeenLastCalledWith(expect.objectContaining({ context: 'Review gate', state: 'pending', description: expect.stringContaining('approval required') }));
+});
+
+test('successful publication rechecks CI after the final status lookup and does not announce approval if it changed', async () => {
+  const github = gateGithub(), actions = github.rest.actions;
+  github.paginate.mockImplementation(ciPaginate(actions, async method => method === github.rest.pulls.listReviews ? [] : [{ sha: 'design' }, { sha: 'code' }]));
+  const { identity } = await validate({ github, context, number: 4, sha: 'head' });
+  github.rest.repos.getCombinedStatusForRef.mockImplementation(async () => {
+    actions.state.runs[0] = { ...actions.state.runs[0], conclusion: 'action_required' };
+    return { data: { statuses: [] } };
+  });
+  github.rest.issues.createComment = jest.fn();
+  await publish({ github, context, snapshot: { number: 4, sha: 'head', base: BASE, identity },
+    verdict: { approved: true, summary: 'Requirements, implementation and assertions match with no blocking defect.', findings: [] }, evidence: { ...evidence(), sha: 'head' } });
+  expect(github.rest.repos.createCommitStatus).toHaveBeenLastCalledWith(expect.objectContaining({ context: 'Review gate', state: 'pending' }));
+  expect(github.rest.issues.createComment).not.toHaveBeenCalled();
+});
+
+test.each(['required jobs', 'missing reports', 'failed reports', 'artifact error'])('old %s cannot fail a new pending attempt', async phase => {
+  const actions = ciActions();
+  actions.state.runs[0].created_at = new Date().toISOString();
+  const startRerun = () => { actions.state.runs[0] = { ...actions.state.runs[0], status: 'in_progress', conclusion: null, run_attempt: 2 }; };
+  const paginate = ciPaginate(actions), download = actions.downloadArtifact.getMockImplementation();
+  const github = { rest: { actions }, paginate: jest.fn(async (method, params) => {
+    if (phase === 'required jobs' && method === actions.listJobsForWorkflowRun) { startRerun(); return []; }
+    return paginate(method, params);
+  }) };
+  if (phase === 'missing reports') actions.listWorkflowRunArtifacts.mockImplementation(async () => { startRerun(); return { data: { artifacts: [] } }; });
+  if (['failed reports', 'artifact error'].includes(phase)) actions.downloadArtifact.mockImplementation(async params => {
+    if (params.artifact_id !== 32) return download(params);
+    startRerun();
+    if (phase === 'artifact error') throw new Error('Old attempt artifact disappeared');
+    return { status: 200, data: zip('e2e-results.json', { stats: { expected: 0, unexpected: 1 } }) };
+  });
+  await expect(inspectCI(github, context, 'head')).resolves.toMatchObject({ state: 'pending', reason: 'in_progress', runAttempt: 2 });
+});
+
+test('artifact verification errors still fail closed when the current CI attempt did not change', async () => {
+  const actions = ciActions();
+  actions.downloadArtifact.mockRejectedValue(new Error('Malformed current report'));
+  const github = { rest: { actions }, paginate: jest.fn(ciPaginate(actions)) };
+  await expect(inspectCI(github, context, 'head')).resolves.toMatchObject({ state: 'failure', reason: 'verification_error' });
+});
+
+test.each([
+  ['a pending rerun', { status: 'in_progress', conclusion: null, run_attempt: 2 }],
+  ['a successful rerun awaiting review', { status: 'completed', conclusion: 'success', run_attempt: 2 }],
+])('CI-derived failure status rechecks %s during its final status lookup', async (_, change) => {
+  const github = gateGithub(), actions = github.rest.actions, core = { setOutput: jest.fn() };
+  actions.state.runs[0].conclusion = 'failure';
+  let calls = 0;
+  github.rest.repos.getCombinedStatusForRef.mockImplementation(async () => {
+    if (++calls === 4) actions.state.runs[0] = { ...actions.state.runs[0], ...change };
+    return { data: { statuses: [] } };
+  });
+  github.paginate.mockImplementation(ciPaginate(actions, async method => method === github.rest.pulls.listReviews ? [] : [{ sha: 'design' }, { sha: 'code' }]));
+  await prepare({ github, context, core, number: 4, sha: 'head', directory: 'unused' });
+  expect(core.setOutput).not.toHaveBeenCalled();
+  expect(github.rest.repos.createCommitStatus).toHaveBeenLastCalledWith(expect.objectContaining({ context: 'Review gate', state: 'pending' }));
+});
+
+test.each([
+  ['approval', { status: 'completed', conclusion: 'action_required' }],
+  ['rerun', { status: 'in_progress', conclusion: null, run_attempt: 2 }],
+])('publication stays pending if CI starts waiting for %s after a valid review', async (_, state) => {
+  const github = gateGithub(), actions = github.rest.actions;
+  actions.state.runs[0] = { ...actions.state.runs[0], ...state };
+  github.paginate.mockImplementation(ciPaginate(actions, async method => method === github.rest.pulls.listReviews ? [] : [{ sha: 'design' }, { sha: 'code' }]));
+  const { identity } = await validate({ github, context, number: 4, sha: 'head' });
+  const snapshot = { number: 4, sha: 'head', base: BASE, identity };
+  const verdict = { approved: true, summary: 'Requirements, implementation and assertions match with no blocking defect.', findings: [] };
+  await publish({ github, context, snapshot, verdict, evidence: { ...evidence(), sha: 'head' } });
+  expect(github.rest.repos.createCommitStatus).toHaveBeenLastCalledWith(expect.objectContaining({ context: 'Review gate', state: 'pending' }));
+  expect(github.rest.repos.createCommitStatus.mock.calls.some(([s]) => s.context === 'Review gate' && s.state === 'success')).toBe(false);
 });
 
 test('a stale success is invalidated before fallible checks and errors leave a blocking status', async () => {
