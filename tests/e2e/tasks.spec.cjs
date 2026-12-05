@@ -256,3 +256,90 @@ test('updates the header completion rate across task changes and reload', async 
   await page.getByRole('button', { name: '두 번째 할 일 삭제' }).click();
   await expect(rate).toHaveText('완료율 0%');
 });
+
+test('filters tasks while preserving order, totals and saved completion', async ({ page }) => {
+  await page.goto('./');
+  const view = page.getByRole('combobox', { name: '할 일 보기' });
+  const titles = page.locator('#task-list .task-title');
+  const input = page.getByLabel('새 할 일');
+  await expect(view.locator('option')).toHaveText(['전체', '진행중', '완료']);
+  await expect(view).toHaveValue('all');
+
+  for (const title of ['문서 작성', '메일 확인', '회의 준비']) {
+    await input.fill(title);
+    await input.press('Enter');
+  }
+  await page.getByRole('checkbox', { name: '메일 확인' }).check();
+
+  const readStorage = () => page.evaluate(() => ({ ...localStorage }));
+  const saved = await readStorage();
+  for (const [value, visible] of [
+    ['active', ['문서 작성', '회의 준비']],
+    ['completed', ['메일 확인']],
+    ['all', ['문서 작성', '메일 확인', '회의 준비']],
+  ]) {
+    await view.selectOption(value);
+    await expect(titles).toHaveText(visible);
+    await expect(page.locator('#task-count')).toHaveText('3개');
+    await expect(page.locator('#remaining-count')).toHaveText('남은 일 2개');
+    await expect(page.locator('#completion-rate')).toHaveText('완료율 33%');
+    expect(await readStorage()).toEqual(saved);
+  }
+
+  await view.selectOption('completed');
+  await page.reload();
+  await expect(view).toHaveValue('all');
+  await expect(titles).toHaveText(['문서 작성', '메일 확인', '회의 준비']);
+  await expect(page.getByRole('checkbox', { name: '메일 확인' })).toBeChecked();
+  expect(await readStorage()).toEqual(saved);
+});
+
+test('updates filtered results and focus after adding, toggling and deleting', async ({ page }) => {
+  await page.goto('./');
+  const view = page.getByRole('combobox', { name: '할 일 보기' });
+  const input = page.getByLabel('새 할 일');
+  const first = page.getByRole('checkbox', { name: '문서 작성' });
+  const second = page.getByRole('checkbox', { name: '메일 확인' });
+  const noMatches = page.getByText('조건에 맞는 할 일이 없어요.');
+  const empty = page.getByText('아직 적어둔 일이 없어요.');
+
+  await input.fill('문서 작성');
+  await input.press('Enter');
+  await first.press('Space');
+  await expect(first).toBeChecked();
+  await expect(first).toBeFocused();
+
+  await view.selectOption('completed');
+  await input.fill('메일 확인');
+  await input.press('Enter');
+  await expect(input).toBeFocused();
+  await expect(view).toHaveValue('completed');
+  await expect(first).toBeVisible();
+  await expect(second).toHaveCount(0);
+  await expect(page.locator('#task-count')).toHaveText('2개');
+  await expect(page.locator('#remaining-count')).toHaveText('남은 일 1개');
+  await expect(page.locator('#completion-rate')).toHaveText('완료율 50%');
+
+  await first.press('Space');
+  await expect(first).toHaveCount(0);
+  await expect(view).toBeFocused();
+  await expect(noMatches).toBeVisible();
+  await expect(empty).toBeHidden();
+
+  await view.selectOption('active');
+  await first.press('Space');
+  await expect(first).toHaveCount(0);
+  await expect(second).toBeVisible();
+  await expect(view).toBeFocused();
+
+  await page.getByRole('button', { name: '메일 확인 삭제' }).click();
+  await expect(view).toHaveValue('active');
+  await expect(noMatches).toBeVisible();
+  await expect(empty).toBeHidden();
+
+  await view.selectOption('completed');
+  await page.getByRole('button', { name: '문서 작성 삭제' }).click();
+  await expect(view).toHaveValue('completed');
+  await expect(empty).toBeVisible();
+  await expect(noMatches).toBeHidden();
+});
