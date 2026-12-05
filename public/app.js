@@ -6,7 +6,10 @@ const count = document.querySelector('#task-count');
 const remainingCount = document.querySelector('#remaining-count');
 const completionRate = document.querySelector('#completion-rate');
 const empty = document.querySelector('#empty-state');
+const noMatches = document.querySelector('#no-matches');
+const viewSelect = document.querySelector('#task-view');
 const message = document.querySelector('#message');
+let view = 'all';
 let tasks;
 let recoveryNotice = '';
 let pendingRecovery = null;
@@ -58,8 +61,9 @@ function renderTaskProgress() {
 }
 
 function render() {
+  const visibleTasks = TaskLogic.filterTasks(tasks, view);
   list.replaceChildren();
-  for (const task of tasks) {
+  for (const task of visibleTasks) {
     const item = document.createElement('li');
     item.className = 'task';
     const label = document.createElement('label');
@@ -72,7 +76,12 @@ function render() {
       tasks = TaskLogic.toggleTask(tasks, task.id);
       message.textContent = recoveryNotice;
       saveTasks();
-      renderTaskProgress();
+      if (view === 'all') {
+        renderTaskProgress();
+      } else {
+        render();
+        viewSelect.focus();
+      }
     });
     const title = document.createElement('span');
     title.className = 'task-title';
@@ -95,7 +104,14 @@ function render() {
   count.textContent = `${tasks.length}개`;
   renderTaskProgress();
   empty.hidden = tasks.length > 0;
+  noMatches.hidden = tasks.length === 0 || visibleTasks.length > 0;
 }
+
+viewSelect.value = view;
+viewSelect.addEventListener('change', () => {
+  view = viewSelect.value;
+  render();
+});
 
 form.addEventListener('submit', (event) => {
   event.preventDefault();

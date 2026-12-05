@@ -45,6 +45,12 @@
     return tasks.filter((task) => task.id !== id);
   }
 
+  function filterTasks(tasks, view) {
+    if (view === 'active') return tasks.filter((task) => task.completed !== true);
+    if (view === 'completed') return tasks.filter((task) => task.completed === true);
+    return tasks.slice();
+  }
+
   function countRemainingTasks(tasks) {
     return tasks.reduce((count, task) => count + (task.completed === true ? 0 : 1), 0);
   }
@@ -54,5 +60,5 @@
     return Math.round(((tasks.length - countRemainingTasks(tasks)) / tasks.length) * 100);
   }
 
-  return { parseTasks, readTasks, addTask, toggleTask, removeTask, countRemainingTasks, calculateCompletionRate };
+  return { parseTasks, readTasks, addTask, toggleTask, removeTask, filterTasks, countRemainingTasks, calculateCompletionRate };
 });

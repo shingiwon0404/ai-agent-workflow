@@ -20,7 +20,18 @@
       <p>해야 할 일을 적어두고, 오늘의 여유를 만들어 보세요.</p>
     </section>
     <section class="board" aria-labelledby="list-heading">
-      <div class="board-heading"><div><span class="section-label">YOUR LIST</span><h2 id="list-heading">나의 할 일 <span id="task-count" class="count">0개</span> <span id="remaining-count" class="count">남은 일 0개</span> <span id="completion-rate" class="count">완료율 0%</span></h2></div><span class="sparkle" aria-hidden="true">✳</span></div>
+      <div class="board-heading">
+        <div><span class="section-label">YOUR LIST</span><h2 id="list-heading">나의 할 일 <span id="task-count" class="count">0개</span> <span id="remaining-count" class="count">남은 일 0개</span> <span id="completion-rate" class="count">완료율 0%</span></h2></div>
+        <div class="view-control">
+          <label for="task-view">할 일 보기</label>
+          <select id="task-view" autocomplete="off">
+            <option value="all">전체</option>
+            <option value="active">진행중</option>
+            <option value="completed">완료</option>
+          </select>
+        </div>
+        <span class="sparkle" aria-hidden="true">✳</span>
+      </div>
       <form id="task-form" class="task-form" novalidate>
         <label for="task-title" class="visually-hidden">새 할 일</label>
         <input id="task-title" name="title" maxlength="100" placeholder="새로운 할 일을 입력해 주세요" autocomplete="off">
@@ -29,6 +40,7 @@
       <p id="message" class="message" role="status" aria-live="polite"></p>
       <ul id="task-list" class="task-list" aria-label="할 일 목록"></ul>
       <div id="empty-state" class="empty"><span aria-hidden="true">✺</span><strong>아직 적어둔 일이 없어요.</strong><p>가장 먼저 떠오르는 일부터 적어볼까요?</p></div>
+      <div id="no-matches" class="empty" hidden><strong>조건에 맞는 할 일이 없어요.</strong></div>
     </section>
     <footer><span>SMALL STEPS, GOOD DAYS.</span><span>나만의 속도로 천천히</span></footer>
   </main>

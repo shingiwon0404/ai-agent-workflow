@@ -1,4 +1,4 @@
-const { addTask, removeTask, readTasks, parseTasks, toggleTask, countRemainingTasks, calculateCompletionRate } = require('../../public/tasks.js');
+const { addTask, removeTask, readTasks, parseTasks, toggleTask, filterTasks, countRemainingTasks, calculateCompletionRate } = require('../../public/tasks.js');
 
 test('adds a trimmed task without mutating the old list', () => {
   const original = [];
@@ -86,5 +86,26 @@ test.each([
   const tasks = Object.freeze(original.map(task => Object.freeze({ ...task })));
 
   expect(calculateCompletionRate(tasks)).toBe(expectedRate);
+  expect(tasks).toEqual(original);
+});
+
+test.each(['all', 'active', 'completed'])('filters an empty list in %s view', (view) => {
+  expect(filterTasks(Object.freeze([]), view)).toEqual([]);
+});
+
+test.each([
+  ['all', ['a', 'b', 'c', 'd']],
+  ['active', ['b', 'd']],
+  ['completed', ['a', 'c']],
+])('filters a mixed list in %s view without changing it', (view, ids) => {
+  const original = [
+    { id: 'a', completed: true },
+    { id: 'b', completed: false },
+    { id: 'c', completed: true },
+    { id: 'd', completed: 'true' },
+  ];
+  const tasks = Object.freeze(original.map((task) => Object.freeze({ ...task })));
+
+  expect(filterTasks(tasks, view).map((task) => task.id)).toEqual(ids);
   expect(tasks).toEqual(original);
 });
