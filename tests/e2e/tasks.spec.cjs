@@ -9,7 +9,11 @@ test('Pages mount loads styled relative assets and rejects origin-root assets', 
   const brand = page.getByRole('link', { name: 'AI 워크플로우 홈', exact: true });
   await expect(brand).toBeVisible();
   await expect(brand).toContainText('AI 워크플로우', { useInnerText: true });
+  const homeUrl = page.url();
+  await page.evaluate(() => { window.location.hash = 'home-link-check'; });
+  await expect(page).toHaveURL(/#home-link-check$/);
   await brand.click();
+  await expect(page).toHaveURL(homeUrl);
   await expect(page.getByLabel('새 할 일')).toBeVisible();
   if (process.env.TEST_BASE_PATH) {
     expect((await request.get('/styles.css')).status()).toBe(404);
