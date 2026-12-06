@@ -5,7 +5,13 @@ test('Pages mount loads styled relative assets and rejects origin-root assets', 
   await page.goto('./');
   expect((await stylesheet).ok()).toBe(true);
   await expect(page.locator('.board')).toHaveCSS('border-radius', '20px');
-  await page.getByRole('link', {name: '한 걸음 홈'}).click();
+  const brandLink = page.locator('header a.brand');
+  await expect(brandLink).toHaveAccessibleName(/\S/);
+  const homeUrl = page.url();
+  await page.evaluate(() => { window.location.hash = 'home-link-check'; });
+  await expect(page).toHaveURL(/#home-link-check$/);
+  await brandLink.click();
+  await expect(page).toHaveURL(homeUrl);
   await expect(page.getByLabel('새 할 일')).toBeVisible();
   if (process.env.TEST_BASE_PATH) {
     expect((await request.get('/styles.css')).status()).toBe(404);
