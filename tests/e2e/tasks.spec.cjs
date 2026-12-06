@@ -5,7 +5,11 @@ test('Pages mount loads styled relative assets and rejects origin-root assets', 
   await page.goto('./');
   expect((await stylesheet).ok()).toBe(true);
   await expect(page.locator('.board')).toHaveCSS('border-radius', '20px');
-  await page.getByRole('link', {name: '한 걸음 홈'}).click();
+  await expect(page).toHaveTitle('AI 워크플로우');
+  const brand = page.getByRole('link', { name: 'AI 워크플로우 홈', exact: true });
+  await expect(brand).toBeVisible();
+  await expect(brand).toContainText('AI 워크플로우', { useInnerText: true });
+  await brand.click();
   await expect(page.getByLabel('새 할 일')).toBeVisible();
   if (process.env.TEST_BASE_PATH) {
     expect((await request.get('/styles.css')).status()).toBe(404);
